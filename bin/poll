@@ -27,8 +27,31 @@ CONNECTION="${REDACTOR_CONNECTION:-sd655SFt0rlFunx2u6AoqQ}"
 FEED="${REDACTOR_FEED:-https://feeds.feedburner.com/Metafilter}"
 STATE="${REDACTOR_STATE:-$HOME/.cache/redactor-poll}"
 SPRITE_BIN="${SPRITE_BIN:-$HOME/.local/bin/sprite}"
+GH_ACCOUNT="${REDACTOR_GH_ACCOUNT:-jamesfishwick}"
+
+# cron runs with PATH=/usr/bin:/bin, and Homebrew is on neither, which is
+# where `gh` lives. The request check below ends in `|| requests=0`, so a
+# missing `gh` reports no open requests instead of failing: every erase:
+# issue would be ignored and only the feed would ever wake the Sprite, with
+# nothing in the log looking wrong.
+PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+
+if ! command -v gh >/dev/null; then
+  say "gh is not on PATH, so requests cannot be read; nothing done"
+  exit 1
+fi
+
+# The active gh account is global to this machine, and a session working on
+# another owner's repo flips it mid-run. Bind the token once here so the
+# account cannot change underneath a poll.
+GH_TOKEN="$(gh auth token --user "$GH_ACCOUNT" 2>/dev/null)" || GH_TOKEN=""
+if [ -z "$GH_TOKEN" ]; then
+  say "gh holds no token for $GH_ACCOUNT; nothing done"
+  exit 1
+fi
+export GH_TOKEN
 
 wake() {
   say "waking $SPRITE: $1"
