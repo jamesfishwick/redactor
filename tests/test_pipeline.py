@@ -586,6 +586,9 @@ class TestSectionReachesTheReader:
             return
 
         monkeypatch.setattr(dom, "read", fake_read)
+        # A thin read now reaches for Steel, which would take this test to
+        # the live gateway.
+        monkeypatch.setattr(dom, "via_steel", lambda url, log=None: None)
         monkeypatch.setattr(agent, "MIN_WORDS", 1)
         agent.erase_page("https://example.com", out=__import__("pathlib").Path("/tmp"),
                          section="§ 107")

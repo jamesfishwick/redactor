@@ -133,6 +133,16 @@ CHALLENGE = (
     "request blocked",
     "unusual traffic",
     "are you a robot",
+    # A consent wall is the same shape of mistake: a page that answers, with
+    # words on it, that is not the page. The chrome filter used to catch these
+    # structurally, and `_choose` now has a branch that can let one through,
+    # so they are named here too. These phrases are near-unique to the form.
+    "we and our partners",
+    "manage options",
+    "legitimate interest",
+    "accept all cookies",
+    "store and access information",
+    "non-essential cookies",
 )
 
 
@@ -198,7 +208,11 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 pass             # a page that blocks the CDN still gets read
             raw = page.evaluate(EXTRACT)
             title = page.title()
-            kept = _choose(raw, body_only, section, rng)
+            kept, rescued = _choose(raw, body_only, section, rng)
+            if rescued and log:
+                log(f"every one of {len(raw)} words matched the furniture "
+                    f"filter, so they are kept unverified; this may be a "
+                    f"consent wall rather than the page")
             if log and kept and not section and len(kept) < len(raw):
                 # Which part of a long page was drawn, so a reader can ask
                 # for a different one by name instead of guessing why the
@@ -286,23 +300,35 @@ MARK_ARTICLE = r"""() => {
 
 
 def _choose(raw, body_only: bool, section: str, rng=None):
-    """The words to work with, decided before the browser closes."""
+    """The words to work with, and whether the furniture filter was bypassed.
+
+    Returns `(words, rescued)`. `rescued` is True when every word matched the
+    filter and was kept anyway, which the caller has to treat as unverified.
+    """
     pool = [w for w in raw if not (body_only and w["chrome"])]
+    rescued = False
     if not pool and body_only and raw:
-        # Everything looked like furniture, which says the heuristic missed
-        # rather than the page being empty. One album page put its whole
-        # body inside elements `closest('nav,footer,...')` matches, so the
-        # filter took all 261 words and the agent walked away from a page it
-        # could have read. A page of real chrome still fails later, on the
-        # word count or on `is_challenge`.
+        # Everything matched the furniture filter. That is more often the
+        # filter over-reaching than a page with no body: CHROME carries
+        # substring matchers like `[class*=banner i]`, and a content wrapper
+        # named for one of them swallows the whole page. One album page lost
+        # all 261 of its words that way.
+        #
+        # It can also be a page that genuinely is nothing but furniture, and
+        # nothing here can tell the two apart, because a consent wall and a
+        # body inside a banner-classed div match the same selectors. So the
+        # words are kept and the caller is told they are unverified. The
+        # phrases a consent wall uses are in CHALLENGE, which is a real guard
+        # and not a complete one.
         pool = list(raw)
+        rescued = True
     if not pool:
-        return []
+        return [], rescued
     if section:
         named = _named_raw(pool, section)
         if named:
-            return named
-    return _a_section(pool, rng)
+            return named, rescued
+    return _a_section(pool, rng), rescued
 
 
 def _named_raw(pool, start: str):
@@ -422,14 +448,31 @@ def largest_section(read: Read, floor: int = 150):
 
 def _based(html: str, url: str) -> str:
     """Give the markup a base href so its relative URLs still resolve."""
+    import html as _html
     import re as _re
+    import urllib.parse as _url
 
-    tag = f'<base href="{url}">'
-    if _re.search(r"<base\s", html, _re.IGNORECASE):
+    # Escaped, because the url reaches here from an issue title anyone can
+    # write (`agent.URL_IN_TITLE`, whose `\S+` admits a quote). Unescaped it
+    # closes the attribute and the rest becomes live markup in a browser
+    # launched `--no-sandbox`.
+    parts = _url.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return html
+    tag = f'<base href="{_html.escape(url, quote=True)}">'
+
+    if _re.search(r"<base\s", _re.sub(r"<!--.*?-->", "", html, flags=_re.DOTALL),
+                  _re.IGNORECASE):
         return html
     head = _re.search(r"<head[^>]*>", html, _re.IGNORECASE)
     if head:
         return html[:head.end()] + tag + html[head.end():]
+    # After any doctype. Ahead of it the doctype is no longer first, Chromium
+    # parses in quirks mode, and every box this module measures comes from a
+    # layout the page never had.
+    doctype = _re.match(r"\s*<!DOCTYPE[^>]*>", html, _re.IGNORECASE)
+    if doctype:
+        return html[:doctype.end()] + tag + html[doctype.end():]
     return tag + html
 
 
@@ -475,7 +518,25 @@ def via_steel(url: str, log=None) -> str | None:
         if log:
             log(f"steel could not be reached: {err}")
         return None
-    return (payload.get("content") or {}).get("html") or None
+    # Every shape here has been seen or is a plain reading of the API: the
+    # html under `content`, or `content` as the html itself. Walking it
+    # blindly raised AttributeError on a list or a string, out of a function
+    # whose whole job is to fail softly, and `read_page` does not wrap it.
+    if not isinstance(payload, dict):
+        if log:
+            log(f"steel returned {type(payload).__name__}, not an object")
+        return None
+    if isinstance(payload.get("error"), str) and payload["error"]:
+        if log:
+            log(f"steel answered 200 but reported: {payload['error']}")
+        return None
+    content = payload.get("content")
+    markup = content.get("html") if isinstance(content, dict) else content
+    if not isinstance(markup, str) or not markup:
+        if log:
+            log(f"steel answered 200 with no html, keys were {sorted(payload)}")
+        return None
+    return markup
 
 
 def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
@@ -519,13 +580,32 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
         # The markup goes back through the browser above, since an erasure
         # needs a box per word and HTML carries none.
         if log:
-            log(f"the DOM gave {0 if words is None else len(words)} words, "
-                f"asking steel for the page")
+            log(f"the DOM gave {0 if words is None else len(words)} words")
         markup = via_steel(url, log=log)
         if markup:
-            again = read(url, png, width=width, section=section, log=log,
-                         html=markup)
-            if again is not None and len(again.words) > (len(words or [])):
+            # A sibling path, because `read` writes its capture over whatever
+            # `png` holds. Overwriting before the words are accepted leaves
+            # the first read's words beside the second read's image, which is
+            # the mismatch the note at the end of this function forbids.
+            spare = Path(png).with_suffix(".steel.png")
+            again = read(url, png=spare, width=width, section=section,
+                         log=log, html=markup)
+            if again is None:
+                if log:
+                    log("steel's markup would not read, or was a challenge")
+            elif len(again.words) <= len(words or []):
+                if log:
+                    log(f"steel gave {len(again.words)} words against the "
+                        f"DOM's {len(words or [])}, keeping the DOM read")
+            elif got is not None and again.title and got.title \
+                    and again.title != got.title:
+                # Steel follows its own redirects, so more words can mean a
+                # different document. The poem would still be published
+                # against the url the caller asked for.
+                if log:
+                    log(f"steel landed on {again.title!r}, not "
+                        f"{got.title!r}, so its read is refused")
+            else:
                 shot, words = Path(again.png), again.words
 
     if words is None or len(words) < least:

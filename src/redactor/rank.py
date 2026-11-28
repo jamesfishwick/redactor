@@ -80,8 +80,14 @@ def _why(err) -> str:
         payload = json.loads(err.read().decode())
     except (ValueError, OSError):
         return str(getattr(err, "reason", "")) or "no reason given"
-    message = (payload.get("error") or {}).get("message")
-    return message or str(payload)[:300]
+    # The gateway answers 401 with `{"error": "authentication failed"}`, a
+    # string, so assuming an object here raised AttributeError from inside an
+    # `except HTTPError` and killed the run that was trying to report the
+    # refusal. Both shapes are real.
+    err = payload.get("error")
+    if isinstance(err, dict):
+        err = err.get("message")
+    return err if isinstance(err, str) and err else str(payload)[:300]
 
 
 def by_gateway(candidates, words, url: str, connection: str | None = None,

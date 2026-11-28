@@ -24,7 +24,8 @@ def words(n: int, tag: str = "w"):
 @pytest.fixture
 def readers(monkeypatch, tmp_path):
     """Both readers stubbed, each returning a count the test chooses."""
-    state = {"dom": None, "ocr": [], "ocr_png": tmp_path / "ocr.png"}
+    state = {"dom": None, "ocr": [], "steel": None,
+             "ocr_png": tmp_path / "ocr.png"}
 
     def fake_read(url, png, **kw):
         if state["dom"] is None:
@@ -36,6 +37,13 @@ def readers(monkeypatch, tmp_path):
                         lambda url, png, **kw: state["ocr_png"])
     monkeypatch.setattr(source, "page_html", lambda url: None)
     monkeypatch.setattr(source, "from_image", lambda png, **kw: state["ocr"])
+    # Without this the suite reaches the live gateway: `read_page` calls
+    # `via_steel` on any thin read, and four of these tests did exactly that,
+    # passing only because the gateway refuses callers outside a Sprite.
+    monkeypatch.setattr(dom, "via_steel", lambda url, log=None: state["steel"])
+    for var in ("REDACTOR_CONNECTION", "REDACTOR_STEEL_CONNECTION",
+                "REDACTOR_OPENROUTER_CONNECTION"):
+        monkeypatch.delenv(var, raising=False)
     return state
 
 
@@ -392,6 +400,7 @@ class TestConnectionOverrideIsScoped:
 
     def test_the_bare_override_only_answers_for_openrouter(self, monkeypatch):
         from redactor import rank
+        monkeypatch.delenv("REDACTOR_STEEL_CONNECTION", raising=False)
         monkeypatch.setenv("REDACTOR_CONNECTION", "pinned-openrouter")
         monkeypatch.setattr(rank.urllib.request, "urlopen",
                             lambda *a, **k: (_ for _ in ()).throw(OSError()))
@@ -411,15 +420,122 @@ class TestChromeFilterCannotEmptyThePage:
     def test_an_all_chrome_page_is_kept_rather_than_dropped(self):
         from redactor import dom
         raw = [{"t": f"w{i}", "chrome": True, "sec": 0} for i in range(40)]
-        assert len(dom._choose(raw, True, "")) == 40
+        kept, rescued = dom._choose(raw, True, "")
+        assert len(kept) == 40
+        assert rescued, "the caller must be told these are unverified"
 
     def test_furniture_is_still_dropped_when_something_remains(self):
         from redactor import dom
         raw = ([{"t": "nav", "chrome": True, "sec": 0}]
                + [{"t": f"w{i}", "chrome": False, "sec": 0} for i in range(5)])
-        kept = dom._choose(raw, True, "")
+        kept, rescued = dom._choose(raw, True, "")
         assert [w["t"] for w in kept] == ["w0", "w1", "w2", "w3", "w4"]
+        assert not rescued
 
     def test_an_empty_read_is_still_empty(self):
         from redactor import dom
-        assert dom._choose([], True, "") == []
+        assert dom._choose([], True, "") == ([], False)
+
+
+class TestBaseHrefIsSafe:
+    """The url reaches `_based` from an issue title anyone can write."""
+
+    def test_a_quote_in_the_url_cannot_open_a_tag(self):
+        from redactor.dom import _based
+        out = _based("<html><body>x</body></html>",
+                     'https://e.com/a"><script>alert(1)</script><x y="')
+        assert "<script>" not in out
+        assert "&quot;" in out or "&#" in out
+
+    def test_a_non_http_scheme_is_refused(self):
+        from redactor.dom import _based
+        markup = "<html><head></head><body>x</body></html>"
+        assert _based(markup, "javascript:alert(1)") == markup
+
+    def test_the_doctype_stays_first(self):
+        # Ahead of it, Chromium parses in quirks mode and every measured box
+        # comes from a layout the page never had.
+        from redactor.dom import _based
+        out = _based("<!DOCTYPE html><html><body>x</body></html>",
+                     "https://e.com/")
+        assert out.lower().startswith("<!doctype html>")
+        assert "<base href=" in out
+
+    def test_a_base_inside_a_comment_does_not_count(self):
+        from redactor.dom import _based
+        out = _based('<html><head><!-- <base href="old"> --></head><body>x',
+                     "https://e.com/")
+        # The commented one does not count, so a real tag still goes in, and
+        # it lands ahead of the comment where the parser will use it.
+        assert '<base href="https://e.com/">' in out
+        assert out.index("<base href=") < out.index("<!--")
+
+
+class TestSteelSaysWhy:
+    """Four ways `via_steel` returns nothing, and they differ."""
+
+    def _call(self, monkeypatch, payload=None, err=None):
+        import io
+
+        from redactor import dom, rank
+        monkeypatch.setattr(rank, "discover", lambda *a, **k: "conn")
+
+        def fake(req, timeout=None):
+            if err:
+                raise err
+            import json as j
+            return io.BytesIO(j.dumps(payload).encode())
+
+        class Ctx(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def opener(req, timeout=None):
+            if err:
+                raise err
+            import json as j
+            return Ctx(j.dumps(payload).encode())
+
+        # `via_steel` imports urllib inside itself, so there is no
+        # `dom.urllib` to patch; the real module is the seam.
+        import urllib.request
+        monkeypatch.setattr(urllib.request, "urlopen", opener)
+        said = []
+        return dom.via_steel("u", log=said.append), said
+
+    def test_markup_comes_back_when_the_shape_is_right(self, monkeypatch):
+        got, _ = self._call(monkeypatch, {"content": {"html": "<html>hi</html>"}})
+        assert got == "<html>hi</html>"
+
+    def test_content_as_a_string_is_accepted(self, monkeypatch):
+        got, _ = self._call(monkeypatch, {"content": "<html>hi</html>"})
+        assert got == "<html>hi</html>"
+
+    def test_a_list_payload_does_not_raise(self, monkeypatch):
+        # This walked blindly and raised AttributeError out of a function
+        # whose callers do not wrap it.
+        got, said = self._call(monkeypatch, [{"html": "x"}])
+        assert got is None
+        assert "not an object" in said[0]
+
+    def test_a_200_carrying_an_error_says_so(self, monkeypatch):
+        got, said = self._call(monkeypatch, {"error": "navigation timeout"})
+        assert got is None
+        assert "navigation timeout" in said[0]
+
+    def test_an_http_refusal_reports_the_gateway_message(self, monkeypatch):
+        import io
+        import urllib.error
+        err = urllib.error.HTTPError(
+            "u", 403, "Forbidden", {},
+            io.BytesIO(b'{"error":"credits are exhausted"}'))
+        got, said = self._call(monkeypatch, err=err)
+        assert got is None
+        assert "403" in said[0] and "credits are exhausted" in said[0]
+
+    def test_no_connector_is_distinct_from_a_refusal(self, monkeypatch):
+        from redactor import dom, rank
+        monkeypatch.setattr(rank, "discover", lambda *a, **k: None)
+        said = []
+        assert dom.via_steel("u", log=said.append) is None
+        assert "no steel connector" in said[0]
