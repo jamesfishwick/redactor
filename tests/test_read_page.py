@@ -322,3 +322,32 @@ class TestScoringLeavesTimeToDraw:
         rhymed = sum(1 for r in L.RUNGS if L.SCHEMES.get(r))
         # 20s budget, half is 10s, three seconds a table: four per rung.
         assert len(scored) == 4 * rhymed, f"scored {len(scored)} classes"
+
+
+class TestAgentParserIsComplete:
+    """Every `args.x` the agent reads must be something its parser defines.
+
+    An unattended run died on `args.seed` after two minutes of real work,
+    because the CLI defines `--seed` and the agent's parser never did. The
+    crash landed on the publish line, which only runs when a page is found
+    and ranked, so nothing cheaper would have caught it.
+    """
+
+    def test_every_attribute_main_reads_is_defined(self):
+        import ast
+        import pathlib
+
+        from redactor import run
+
+        src = pathlib.Path(run.__file__).read_text()
+        wanted = {
+            node.attr
+            for node in ast.walk(ast.parse(src))
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "args"
+        }
+        assert wanted, "found no args.* reads, so this test proves nothing"
+        have = vars(run.build_parser().parse_args([]))
+        missing = sorted(wanted - set(have))
+        assert not missing, f"parser defines no {missing}"
