@@ -57,7 +57,7 @@ jobs:
             echo "Add it under Settings > Secrets and variables > Actions." >&2
             exit 1
           fi
-          sprite auth setup "${FLY_API_TOKEN}"
+          sprite auth setup --token "${FLY_API_TOKEN}"
 
       # Which feed item was last seen. Without it every scheduled run wakes the
       # Sprite whether or not anything new was posted, and waking is the part
