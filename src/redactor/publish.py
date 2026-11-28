@@ -153,7 +153,13 @@ def _prepend_gallery(connection: str, repo: str, *, stamp: str, url: str,
         raise RuntimeError(
             "GALLERY.md is too large for the contents API to return inline; "
             "refusing to rewrite it from scratch")
-    body = body.removeprefix(GALLERY_HEAD)
+    # Everything before the first entry is the header, whatever it looks like
+    # today. Matching it as an exact prefix was wrong: GALLERY.md goes through
+    # a markdown formatter on commit, which reflows the paragraph, so the
+    # stored head stopped equalling the constant and `removeprefix` quietly
+    # did nothing. The next publish stacked a second header onto the file.
+    at = body.find("\n## ")
+    body = body[at + 1:] if at >= 0 else ""
 
     entry = [f"## {stamp}", "", "```", poem, "```", ""]
     if image_url:
