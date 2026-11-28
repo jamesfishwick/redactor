@@ -3,6 +3,13 @@ name: ci
 on:
   push:
     branches: [main]
+    # The agent commits to main every time it publishes, and it writes only
+    # these. Three commits per run, none of them code, and the concurrency
+    # group cancelled two of every three CI runs they started. Nothing here
+    # can change a test result.
+    paths-ignore:
+      - "erasures/**"
+      - "GALLERY.md"
   pull_request:
 
 # This job reads the repo and reports a result. It writes nothing, so it is

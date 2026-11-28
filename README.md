@@ -138,6 +138,8 @@ Both styles take `--seed`, and the same seed renders the same page. That holds w
 
 With no `ANTHROPIC_API_KEY` the pipeline still completes. It picks arbitrarily from the candidate set, and the result is still form-correct and still readable. It just isn't chosen.
 
+It commits to `main`, three commits a run: the render, the poem, and the gallery entry. Pull before you push and expect to do it often, because the schedule fires every two hours whether or not anyone is working. The split that keeps this survivable is that the agent writes only `erasures/` and `GALLERY.md` and never touches anything a person edits. CI skips those paths, so a publish costs no build.
+
 ## Requirements
 
 Python 3.11, plus `tesseract` and ImageMagick's `magick` for the rendered output, and a Chrome or Chromium binary for the screenshot. `--no-image` needs none of those.
