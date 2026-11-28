@@ -637,7 +637,60 @@ class TestBudgetFallthrough:
         from redactor import ladder
         body = inspect.getsource(ladder.climb)
         # the deadline is set inside the loop over rungs, not before it
-        assert body.index("for name in RUNGS") < body.index("deadline =")
+        assert body.index("for name in rungs") < body.index("deadline =")
+
+
+class TestFormVariety:
+    """The gallery held two forms out of ten, and eight were unreachable."""
+
+    def test_an_unseen_form_is_tried_before_a_seen_one(self):
+        from redactor import ladder
+        got = ladder.order(["pentameter", "ballad"])
+        assert got.index("haiku") < got.index("pentameter")
+        assert got.index("quatrain") < got.index("ballad")
+
+    def test_the_unseen_forms_keep_ladder_order_among_themselves(self):
+        """Hardest first still, so variety does not cost difficulty."""
+        from redactor import ladder
+        got = ladder.order(["pentameter"])
+        unseen = [r for r in ladder.RUNGS if r != "pentameter"]
+        assert list(got[:len(unseen)]) == unseen
+
+    def test_an_empty_gallery_climbs_the_ordinary_ladder(self):
+        from redactor import ladder
+        assert ladder.order([]) == ladder.RUNGS
+
+    def test_a_gallery_holding_everything_climbs_the_ordinary_ladder(self):
+        from redactor import ladder
+        assert ladder.order(ladder.RUNGS) == ladder.RUNGS
+
+    def test_the_form_is_read_off_the_gallery(self):
+        from redactor import agent
+        body = ('## 2026-11-28-003026\n\n```\nand shake it\n```\n\n'
+                'ballad, from <https://example.com/a>. [Full entry](x)\n\n---\n'
+                '## 2026-11-27-204249\n\n'
+                'pentameter, from <https://example.com/b>. [Full entry](y)\n')
+        assert agent.forms_in(body) == ["ballad", "pentameter"]
+        assert agent.erased_in(body) == {"https://example.com/a",
+                                         "https://example.com/b"}
+
+    def test_climb_honours_the_order_it_is_given(self):
+        """A page admitting several forms returns the one asked for first."""
+        from redactor import ladder
+        from redactor.source import Word
+        text = ("the quick brown fox jumps over a lazy dog and then the dog "
+                "wakes up to chase the cat around a tree in the yard today "
+                "before the sun goes down behind a hill of grass and stone")
+        ws = [Word(t, left=10 + 40 * i, top=0, width=30, height=12, line="L0")
+              for i, t in enumerate(text.split())]
+        hardest = ladder.climb(ws, budget_s=5.0)
+        asked = ladder.climb(ws, budget_s=5.0,
+                             rungs=("haiku", *ladder.RUNGS))
+        # Unconditional: a guard here would let the test pass on a day the
+        # fixture stopped admitting either form, which is the day it matters.
+        assert hardest is not None and asked is not None
+        assert hardest.form == "ballad", hardest.form
+        assert asked.form == "haiku", asked.form
 
 
 class TestFluidColor:
