@@ -385,3 +385,21 @@ class TestGalleryHeaderIsNotDuplicated:
     def test_an_empty_gallery_keeps_one_header(self, monkeypatch):
         out = self._published("# Gallery\n\nsomething\n\n", monkeypatch)
         assert out.count("# Gallery") == 1
+
+
+class TestConnectionOverrideIsScoped:
+    """One pinned connection must not answer for every provider."""
+
+    def test_the_bare_override_only_answers_for_openrouter(self, monkeypatch):
+        from redactor import rank
+        monkeypatch.setenv("REDACTOR_CONNECTION", "pinned-openrouter")
+        monkeypatch.setattr(rank.urllib.request, "urlopen",
+                            lambda *a, **k: (_ for _ in ()).throw(OSError()))
+        assert rank.discover("openrouter") == "pinned-openrouter"
+        # Steel would otherwise have been handed the openrouter id.
+        assert rank.discover("steel") is None
+
+    def test_a_provider_can_be_pinned_on_its_own(self, monkeypatch):
+        from redactor import rank
+        monkeypatch.setenv("REDACTOR_STEEL_CONNECTION", "pinned-steel")
+        assert rank.discover("steel") == "pinned-steel"

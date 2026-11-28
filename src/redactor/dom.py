@@ -143,7 +143,8 @@ def is_challenge(words) -> bool:
 
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
          timeout: int = 45000, settle: int = 2500, section: str = "",
-         body_only: bool = True, log=None, rng=None) -> Read | None:
+         body_only: bool = True, log=None, rng=None,
+         html: str | None = None) -> Read | None:
     """Screenshot the page and return its words with exact boxes.
 
     The screenshot is full-page so that every box the DOM reports falls inside
@@ -178,7 +179,17 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
         browser = pw.chromium.launch(args=["--no-sandbox"])
         try:
             page = browser.new_page(viewport={"width": width, "height": height})
-            page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+            if html is None:
+                page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+            else:
+                # Markup fetched elsewhere, laid out here. An erasure needs a
+                # box per word and HTML carries none, so the text still has to
+                # go through a browser to be measured and screenshotted. A
+                # base href keeps the page's own stylesheets reachable, which
+                # is what makes the capture look like the page rather than
+                # like unstyled text.
+                page.set_content(_based(html, url), wait_until="domcontentloaded",
+                                 timeout=timeout)
             page.wait_for_timeout(settle)
             try:
                 page.add_script_tag(url=READABILITY_CDN)
@@ -401,6 +412,64 @@ def largest_section(read: Read, floor: int = 150):
     return best if len(best) >= floor else read.words
 
 
+def _based(html: str, url: str) -> str:
+    """Give the markup a base href so its relative URLs still resolve."""
+    import re as _re
+
+    tag = f'<base href="{url}">'
+    if _re.search(r"<base\s", html, _re.IGNORECASE):
+        return html
+    head = _re.search(r"<head[^>]*>", html, _re.IGNORECASE)
+    if head:
+        return html[:head.end()] + tag + html[head.end():]
+    return tag + html
+
+
+STEEL_TIMEOUT = 180
+
+
+def via_steel(url: str, log=None) -> str | None:
+    """Markup for a page the browser here could not read, fetched by Steel.
+
+    Steel is a Sprites connector, so the gateway authenticates by Fly request
+    signature and no key is read or stored. It fetches from its own machines,
+    which is the point: one album page that answers this Sprite's browser with
+    nothing at all gave Steel 1,160 words.
+
+    It does not defeat a bot challenge. Measured on a Cloudflare interstitial,
+    with and without Steel's residential proxy, the reply was the same 5,988
+    character "Just a moment" page. A site refusing automated access is still
+    refusing it, and `is_challenge` still rejects what comes back.
+    """
+    import json as _json
+    import urllib.error
+    import urllib.request
+
+    from . import rank
+
+    conn = rank.discover("steel")
+    if not conn:
+        if log:
+            log("no steel connector is attached, so the page is left unread")
+        return None
+    body = _json.dumps({"url": url, "format": ["html"]}).encode()
+    req = urllib.request.Request(
+        f"{rank.GATEWAY}/steel/{conn}/v1/scrape", data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=STEEL_TIMEOUT) as r:
+            payload = _json.load(r)
+    except urllib.error.HTTPError as err:
+        if log:
+            log(f"steel answered {err.code}: {rank._why(err)}")
+        return None
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        if log:
+            log(f"steel could not be reached: {err}")
+        return None
+    return (payload.get("content") or {}).get("html") or None
+
+
 def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
               section: str = "", least: int = 120, log=None):
     """Words for a page, from the DOM where it answers and OCR where it does not.
@@ -436,8 +505,24 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             log(f"section {section!r} gave {len(words)} words")
 
     if words is None or len(words) < least:
+        # Steel before OCR, because it returns the page's own words and OCR
+        # guesses at them. It fetches from elsewhere, which is what helps: a
+        # page that answers this browser with nothing can still answer Steel.
+        # The markup goes back through the browser above, since an erasure
+        # needs a box per word and HTML carries none.
         if log:
             log(f"the DOM gave {0 if words is None else len(words)} words, "
+                f"asking steel for the page")
+        markup = via_steel(url, log=log)
+        if markup:
+            again = read(url, png, width=width, section=section, log=log,
+                         html=markup)
+            if again is not None and len(again.words) > (len(words or [])):
+                shot, words = Path(again.png), again.words
+
+    if words is None or len(words) < least:
+        if log:
+            log(f"still {0 if words is None else len(words)} words, "
                 f"reading the page again with OCR")
         try:
             shot = source.screenshot(url, png, width=width, height=height)

@@ -48,7 +48,13 @@ def arbitrary(candidates, seed: int | None = None):
 
 def discover(provider: str = "openrouter") -> str | None:
     """Ask the gateway which connectors this Sprite can reach."""
-    override = os.environ.get("REDACTOR_CONNECTION")
+    # Scoped to the provider asked for. The bare name returned the same id
+    # whatever was wanted, which was harmless while openrouter was the only
+    # caller and wrong the moment a second provider asked: a run that pinned
+    # the GitHub connection would have sent its scrape there.
+    override = os.environ.get(f"REDACTOR_{provider.upper()}_CONNECTION")
+    if not override and provider == "openrouter":
+        override = os.environ.get("REDACTOR_CONNECTION")
     if override:
         return override
     try:
