@@ -16,8 +16,19 @@
 #   crontab -e
 #   0 */2 * * * ~/Workspace/personal/redactor/bin/poll >> /tmp/redactor-poll.log 2>&1
 #
-# Keeping it here rather than in a GitHub Action keeps the Fly token off
-# GitHub. The cost is that the agent's rhythm is this machine's rhythm.
+# It runs in GitHub Actions. A Sprite sleeps when nothing is attached, which
+# is what makes it free to leave standing, and it holds no scheduler of its
+# own: no cron, no systemd, pid 1 is tini. An unauthenticated request to its
+# URL is answered by the edge and leaves it cold. So the thing that decides
+# whether to wake it cannot be the thing being woken, and it needs a Fly
+# token to do the waking.
+#
+# That token is a repository secret, which an earlier version of this script
+# avoided by running on a laptop instead. A laptop is a worse home: the
+# agent's rhythm became one machine's rhythm, and the machine has to be awake.
+#
+# It still runs by hand on a workstation. Everything it needs comes from the
+# environment, and GH_TOKEN is used when something has already set it.
 
 set -uo pipefail
 
@@ -46,9 +57,11 @@ fi
 # The active gh account is global to this machine, and a session working on
 # another owner's repo flips it mid-run. Bind the token once here so the
 # account cannot change underneath a poll.
-GH_TOKEN="$(gh auth token --user "$GH_ACCOUNT" 2>/dev/null)" || GH_TOKEN=""
+if [ -z "${GH_TOKEN:-}" ]; then
+  GH_TOKEN="$(gh auth token --user "$GH_ACCOUNT" 2>/dev/null)" || GH_TOKEN=""
+fi
 if [ -z "$GH_TOKEN" ]; then
-  say "gh holds no token for $GH_ACCOUNT; nothing done"
+  say "no GH_TOKEN and gh holds none for $GH_ACCOUNT; nothing done"
   exit 1
 fi
 export GH_TOKEN

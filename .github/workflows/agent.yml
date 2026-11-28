@@ -1,0 +1,77 @@
+name: agent
+
+# What wakes the Sprite. It sleeps whenever nothing is attached, which is what
+# makes it free to leave standing, and it carries no scheduler of its own, so
+# the decision to wake it has to be made somewhere else.
+on:
+  schedule:
+    # Every two hours. MetaFilter posts about every ninety minutes and its
+    # feed holds eighteen, so nothing is missed between runs.
+    - cron: "0 */2 * * *"
+  issues:
+    # A request should not wait for the next slot. Opening an issue titled
+    # "erase: <url>" wakes the Sprite now.
+    types: [opened, reopened]
+  workflow_dispatch:
+
+# The agent commits to the repository, so two of these at once would race.
+# Queue them instead of cancelling: a run that has already woken the Sprite is
+# paying for it either way.
+concurrency:
+  group: agent
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned by version and verified by digest, taken from the manifest that
+      # sprites.dev/install.sh reads. The installer would do this too, and
+      # piping a fetched script into a shell makes the build depend on
+      # whatever that script says today.
+      - name: Install the sprite client
+        env:
+          SPRITE_VERSION: "2026-11-03"
+          SPRITE_SHA256: "731af477ecf7328fd188c67b3649874c9107b6f0097c25888d0dd17aad823527"
+        run: |
+          set -euo pipefail
+          url="https://sprites.dev/dl/client/${SPRITE_VERSION}/sprite-linux-x86_64"
+          curl -fsSL "$url" -o /usr/local/bin/sprite
+          echo "${SPRITE_SHA256}  /usr/local/bin/sprite" | sha256sum -c -
+          chmod +x /usr/local/bin/sprite
+          sprite --version
+
+      - name: Authenticate
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FLY_API_TOKEN}" ]; then
+            echo "FLY_API_TOKEN is not set, so the Sprite cannot be woken." >&2
+            echo "Add it under Settings > Secrets and variables > Actions." >&2
+            exit 1
+          fi
+          sprite auth setup "${FLY_API_TOKEN}"
+
+      # Which feed item was last seen. Without it every scheduled run wakes the
+      # Sprite whether or not anything new was posted, and waking is the part
+      # that costs money. The key rolls per run so the newest value is the one
+      # restored; `restore-keys` finds the previous one.
+      - name: Restore the feed marker
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/redactor-poll
+          key: redactor-poll-${{ github.run_id }}
+          restore-keys: redactor-poll-
+
+      - name: Poll
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPRITE_BIN: /usr/local/bin/sprite
+        run: ./bin/poll
