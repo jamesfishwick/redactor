@@ -403,3 +403,23 @@ class TestConnectionOverrideIsScoped:
         from redactor import rank
         monkeypatch.setenv("REDACTOR_STEEL_CONNECTION", "pinned-steel")
         assert rank.discover("steel") == "pinned-steel"
+
+
+class TestChromeFilterCannotEmptyThePage:
+    """Filtering away every word means the heuristic missed."""
+
+    def test_an_all_chrome_page_is_kept_rather_than_dropped(self):
+        from redactor import dom
+        raw = [{"t": f"w{i}", "chrome": True, "sec": 0} for i in range(40)]
+        assert len(dom._choose(raw, True, "")) == 40
+
+    def test_furniture_is_still_dropped_when_something_remains(self):
+        from redactor import dom
+        raw = ([{"t": "nav", "chrome": True, "sec": 0}]
+               + [{"t": f"w{i}", "chrome": False, "sec": 0} for i in range(5)])
+        kept = dom._choose(raw, True, "")
+        assert [w["t"] for w in kept] == ["w0", "w1", "w2", "w3", "w4"]
+
+    def test_an_empty_read_is_still_empty(self):
+        from redactor import dom
+        assert dom._choose([], True, "") == []

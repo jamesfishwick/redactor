@@ -288,6 +288,14 @@ MARK_ARTICLE = r"""() => {
 def _choose(raw, body_only: bool, section: str, rng=None):
     """The words to work with, decided before the browser closes."""
     pool = [w for w in raw if not (body_only and w["chrome"])]
+    if not pool and body_only and raw:
+        # Everything looked like furniture, which says the heuristic missed
+        # rather than the page being empty. One album page put its whole
+        # body inside elements `closest('nav,footer,...')` matches, so the
+        # filter took all 261 words and the agent walked away from a page it
+        # could have read. A page of real chrome still fails later, on the
+        # word count or on `is_challenge`.
+        pool = list(raw)
     if not pool:
         return []
     if section:
