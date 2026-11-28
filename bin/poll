@@ -66,10 +66,27 @@ if [ -z "$GH_TOKEN" ]; then
 fi
 export GH_TOKEN
 
+# Deploy, then run. The Sprite's copy was hand-carried for a while and drifted
+# nine commits behind main in an afternoon, so what it published came from a
+# tree nobody had reviewed and nobody could rebuild. Waking it is the only
+# moment anything touches it, which makes this the only place a deploy can go.
+#
+# It refuses to run stale code: `--ff-only` fails on a dirty or diverged tree
+# instead of merging, and the whole remote command is `set -e`, so the agent
+# never starts from something unknown. The commit is printed because "it
+# published" and "it published this version" are different claims.
 wake() {
   say "waking $SPRITE: $1"
-  "$SPRITE_BIN" exec -s "$SPRITE" --no-stdin -- bash -c \
-    "cd ~/redactor && .venv/bin/redactor-agent --connection $CONNECTION"
+  "$SPRITE_BIN" exec -s "$SPRITE" --no-stdin -- bash -c "
+    set -euo pipefail
+    cd ~/redactor
+    git fetch --quiet origin
+    git checkout --quiet main
+    git merge --ff-only --quiet origin/main
+    uv sync --quiet --locked --extra browser --extra meter
+    echo \"running \$(git rev-parse --short HEAD)\"
+    .venv/bin/redactor-agent --connection $CONNECTION
+  "
 }
 
 # A request beats idle work, and asking costs one call whether or not the
