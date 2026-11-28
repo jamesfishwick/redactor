@@ -351,3 +351,37 @@ class TestAgentParserIsComplete:
         have = vars(run.build_parser().parse_args([]))
         missing = sorted(wanted - set(have))
         assert not missing, f"parser defines no {missing}"
+
+
+class TestGalleryHeaderIsNotDuplicated:
+    """GALLERY.md is reformatted on commit, so its head is not a fixed string."""
+
+    def _published(self, stored, monkeypatch):
+        from redactor import publish
+
+        sent = {}
+        monkeypatch.setattr(publish, "_call", lambda *a, **k: {"x": 1})
+        monkeypatch.setattr(publish, "_inline_text", lambda _: stored)
+        monkeypatch.setattr(publish, "put_file",
+                            lambda c, r, p, data, m: sent.update(body=data))
+        publish._prepend_gallery("c", "o/r", stamp="2026-01-01", url="u",
+                                 poem="p", form="haiku", image_url=None,
+                                 folder="f")
+        return sent["body"].decode()
+
+    def test_a_reflowed_header_is_still_replaced(self, monkeypatch):
+        from redactor.publish import GALLERY_HEAD
+
+        # What the formatter leaves behind: one long line, no hard wrap.
+        reflowed = ("# Gallery\n\nEvery erasure this agent has published, "
+                    "newest first. Each one deletes words from a single page "
+                    "and keeps the rest in their original order.\n\n"
+                    "## 2025-12-31\n\n```\nold\n```\n\n---\n")
+        out = self._published(reflowed, monkeypatch)
+        assert out.count("# Gallery") == 1, "the header was duplicated"
+        assert out.startswith(GALLERY_HEAD)
+        assert "2025-12-31" in out, "the older entry was dropped"
+
+    def test_an_empty_gallery_keeps_one_header(self, monkeypatch):
+        out = self._published("# Gallery\n\nsomething\n\n", monkeypatch)
+        assert out.count("# Gallery") == 1
