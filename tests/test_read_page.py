@@ -288,3 +288,37 @@ class TestRealScansion:
 
         monkeypatch.setattr(prosody, "_parser", Boom)
         assert prosody.violations(["zxqv"]) is None
+
+
+class TestScoringLeavesTimeToDraw:
+    """Finding rhyme classes must not consume the whole rung."""
+
+    def test_scoring_stops_at_half_the_budget(self, monkeypatch):
+        # One table per class, each slower than a tenth of the budget, so a
+        # loop bounded by the full deadline would score them all and leave
+        # the draw nothing.
+        import redactor.ladder as L
+
+        built = []
+        clock = {"t": 0.0}
+        monkeypatch.setattr(L.time, "monotonic", lambda: clock["t"])
+
+        class SlowSpace:
+            def __init__(self, *a, **k):
+                built.append(k.get("parts"))
+                clock["t"] += 3.0
+
+            def count(self):
+                return 0
+
+        monkeypatch.setattr(L, "Space", SlowSpace)
+        monkeypatch.setattr(L, "rhyme_classes",
+                            lambda w, **k: {f"P{i}": {f"w{i}"} for i in range(25)})
+        monkeypatch.setattr(L, "_draw", lambda *a, **k: [])
+        L.climb([Word("x")] * 40, budget_s=20.0, want=1)
+        # Unrhymed rungs build a table too and carry no `parts`, so only the
+        # scored classes count here.
+        scored = [b for b in built if b]
+        rhymed = sum(1 for r in L.RUNGS if L.SCHEMES.get(r))
+        # 20s budget, half is 10s, three seconds a table: four per rung.
+        assert len(scored) == 4 * rhymed, f"scored {len(scored)} classes"

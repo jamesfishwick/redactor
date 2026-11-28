@@ -166,6 +166,14 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
             # corner of the form. Each table is dropped once counted, because
             # twenty-five of them resident at once is the memory this avoids,
             # and rebuilding the winner costs one build.
+            # Scoring has to leave time to draw. One table costs about a
+            # second per two thousand words, so on a page at the 15,000 cap
+            # the twenty-five classes come to 235 seconds against a 90 second
+            # rung. Stopping at the rung's own deadline spent all of it
+            # here and left none for the draw, which made the rhymed forms
+            # unreachable on a long page without anything saying so. Half is
+            # the split: fewer classes looked at, every one of them usable.
+            score_until = min(deadline, time.monotonic() + budget_s / 2)
             scored = []
             for part, _members in classes:
                 trial = Space(words, FORMS[name], max_runs=max_runs,
@@ -174,7 +182,7 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
                 del trial
                 if count >= want:
                     scored.append((count, part))
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= score_until:
                     break
             scored.sort(reverse=True)
 
