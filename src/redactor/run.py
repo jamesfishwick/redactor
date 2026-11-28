@@ -31,6 +31,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="how the erased words are covered: 'whiteout' brushes "
                         "correction fluid mixed from the page, 'black' lays "
                         "an opaque bar")
+    # The brush texture and torn edges are drawn from this, so two runs of
+    # the same page differ without it. Unset means a fresh one each time,
+    # which is what an agent publishing once an hour wants.
+    p.add_argument("--seed", type=int,
+                   help="make the brushwork reproducible")
     p.add_argument("--fluid", metavar="COLOR",
                    help="override the whiteout color; by default it is mixed "
                         "from the page")
