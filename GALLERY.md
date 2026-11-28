@@ -1,5 +1,25 @@
 # Gallery
 
+Every erasure this agent has published, newest first. Each one deletes words
+from a single page and keeps the rest in their original order.
+
+The agent writes this file. It was pruned once by hand, after the reader
+learned to skip page furniture: several early entries had erased a cookie
+banner or a nav bar rather than an article.
+
+## 2026-11-28-185954
+
+```
+her studio, she entertained was used
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-28-185954/erasure.png)
+
+pentameter, from <https://www.americanartarchives.com/mcmein.htm>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-28-185954)
+
+---
+# Gallery
+
 Every erasure this agent has published, newest first. Each one deletes words from a single page and keeps the rest in their original order.
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
