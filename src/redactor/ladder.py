@@ -22,6 +22,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from . import weigh
 from .candidates import Space
 from .prosody import FORMS, METERS, SCHEMES, normalize, rhyme_classes, scans, violations
 
@@ -81,8 +82,29 @@ class Rung:
     candidates: list
 
 
+OVERSAMPLE = 10
+"""Candidates drawn for each one the ranker is handed.
+
+The ranker used to see `candidates[:shortlist]`, a prefix of a list that was
+itself a uniform draw, so it chose the best of sixty accidents. Drawing ten
+times as many and keeping the best of them costs only the cheap gates, because
+the expensive one runs on the shortlist rather than the pool."""
+
+
+def _mean_weight(space, c) -> float:
+    """What the sampler thought of this poem, per word it keeps.
+
+    Per word rather than total, so a form of fourteen lines is not ranked above
+    one of three for being longer."""
+    w = getattr(space, "weights", None)
+    if not w:
+        return 0.0
+    idx = [i for line in c.lines for i in line]
+    return sum(w[i] for i in idx) / len(idx) if idx else 0.0
+
+
 def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
-          rng, cap=None, max_viols=1):
+          rng, cap=None, max_viols=1, oversample: int = OVERSAMPLE):
     """Sample a space and keep the poems the table cannot vet.
 
     Stress is enforced while the table is built, so every draw already scans
@@ -97,46 +119,94 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
     variable held when it ran, which is correct only for as long as nobody
     keeps one past the iteration that made it.
     """
-    def usable(c):
+    def cheap(c):
+        """The gates a whole pool can afford."""
         if patterns:
             lines = [[words[i].text for i in line] for line in c.lines]
             if not all(scans(ln, pat)
                        for ln, pat in zip(lines, patterns, strict=False)):
                 return False
-            # Then the real parser, over the lines the cheap check let past.
-            # It is the only thing here that can see a line of content
-            # monosyllables for what it is. About 30ms a line, which a sample
-            # can afford and a table cannot.
-            # One violation is the measured line between a metre a reader
-            # would allow and one it would not. On 165 accepted pentameters
-            # from a single page, a quarter parse perfectly and two thirds
-            # come in at or under one, while the ten-content-monosyllable
-            # line scores five. Demanding nought rejects three draws in four
-            # and quadrupled the time to fill a sample.
-            for ln in lines:
-                v = violations(ln)
-                if v is None:
-                    break           # not installed, so the cheap check stands
-                if v > max_viols:
-                    return False
         return not scheme or _distinct(c, words, scheme)
 
-    if not patterns and not scheme:
-        # Every draw is usable, so there is nothing for a budget to bound.
-        # Gating this too meant a spent budget skipped the easy rungs as well,
-        # and the climb returned nothing from a page that would have given a
-        # haiku at once.
-        return space.sample(sample, rng)
+    def parses(c):
+        """The real parser, over the lines the cheap check let past.
 
-    kept, tries = [], 0
+        It is the only thing here that can see a line of content monosyllables
+        for what it is. About 30ms a line, so it runs on the shortlist and not
+        on the pool: ten times the draws through this would cost more than the
+        rung's whole budget.
+
+        One violation is the measured line between a metre a reader would allow
+        and one it would not. On 165 accepted pentameters from a single page, a
+        quarter parse perfectly and two thirds come in at or under one, while
+        the ten-content-monosyllable line scores five. Demanding nought rejects
+        three draws in four and quadrupled the time to fill a sample.
+        """
+        if not patterns:
+            return True
+        for line in c.lines:
+            v = violations([words[i].text for i in line])
+            if v is None:
+                break           # not installed, so the cheap check stands
+            if v > max_viols:
+                return False
+        return True
+
+    # Never ask for more than the space holds. One page's ballad rung is
+    # fourteen poems wide, and drawing six hundred from it returns the same
+    # fourteen over and over.
+    want = min(sample * oversample, max(sample, space.count()))
+
+    def unseen(batch, seen):
+        """The poems of `batch` nobody has drawn yet.
+
+        A thin rung hands the ranker the same poem many times over: on one
+        page sixty-two candidates reached it that were one distinct poem, and
+        it was asked which of them was best.
+
+        Tracked over everything drawn rather than everything kept, because the
+        two answer different questions. A batch that is all repeats means the
+        sampler has run out of space to show. A batch that is all rejects
+        means the gate is strict, which is what the draw budget is for.
+        """
+        # Added one at a time: a batch repeats itself as readily as two
+        # batches do, and collecting first would let every copy through.
+        new = []
+        for c in batch:
+            if c.lines not in seen:
+                seen.add(c.lines)
+                new.append(c)
+        return new
+
+    if not patterns and not scheme:
+        # Every draw passes the gates, so there is nothing for a budget to
+        # bound. Gating this too meant a spent budget skipped the easy rungs as
+        # well, and the climb returned nothing from a page that would have
+        # given a haiku at once.
+        pool = unseen(space.sample(want, rng), set())
+        pool.sort(key=lambda c: -_mean_weight(space, c))
+        return pool[:sample]
+
+    pool, seen, tries = [], set(), 0
     limit = min(cap, max_draws) if cap else max_draws
-    while (len(kept) < sample and tries < limit
+    while (len(pool) < want and tries < limit
            and time.monotonic() < deadline):
         batch = space.sample(min(sample * 2, limit - tries), rng)
         if not batch:
             break
         tries += len(batch)
-        kept += [c for c in batch if usable(c)]
+        new = unseen(batch, seen)
+        if not new:
+            break               # the sampler is repeating itself
+        pool += [c for c in new if cheap(c)]
+
+    pool.sort(key=lambda c: -_mean_weight(space, c))
+    kept = []
+    for c in pool:
+        if len(kept) >= sample or time.monotonic() >= deadline:
+            break
+        if parses(c):
+            kept.append(c)
     return kept
 
 
@@ -163,6 +233,10 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
     would have succeeded instantly, which is the opposite of dropping to an
     easier form.
     """
+    # One weighting for the page, shared by every rung. The table multiplies
+    # these down a path, so the sampler reaches for the page's own vocabulary
+    # instead of its connective tissue.
+    w = weigh.weights(words)
     classes = None
     for name in rungs:
         deadline = time.monotonic() + budget_s
@@ -211,7 +285,8 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
             space = drawn = None
             for _count, part in scored:
                 trial = Space(words, FORMS[name], max_runs=max_runs,
-                              meter=meter, scheme=scheme, parts={"A": part})
+                              meter=meter, scheme=scheme, parts={"A": part},
+                              weights=w)
                 # A class giving nothing usable in twenty batches is not worth
                 # the time the next class needs.
                 got = _draw(trial, words, patterns=patterns, scheme=scheme,
@@ -226,7 +301,8 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
                 continue
             pool = space.count()
         else:
-            space = Space(words, FORMS[name], max_runs=max_runs, meter=meter)
+            space = Space(words, FORMS[name], max_runs=max_runs,
+                          meter=meter, weights=w)
             pool = space.count()
             if pool < want:
                 continue
