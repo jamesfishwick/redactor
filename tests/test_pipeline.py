@@ -640,6 +640,162 @@ class TestBudgetFallthrough:
         assert body.index("for name in rungs") < body.index("deadline =")
 
 
+class TestWeightedDraw:
+    """Uniform is the wrong target once a page admits billions."""
+
+    def _page(self, repeat=1):
+        from redactor.source import Word
+        return [Word(t, left=0, top=0, width=9, height=9, line=f"l{i // 12}")
+                for i, t in enumerate(MOBY * repeat)]
+
+    def test_no_weights_counts_what_it_always_counted(self):
+        from redactor.candidates import Enumerator, Space
+        w = self._page()
+        assert Space(w, (5, 7, 5), max_runs=2).count() == \
+            Enumerator(w, (5, 7, 5), max_runs=2).count()
+
+    def test_weights_leave_the_count_exact(self):
+        """The gallery prints this number, so weighting must not touch it."""
+        from redactor import weigh
+        from redactor.candidates import Space
+        w = self._page(repeat=2)
+        plain = Space(w, (5, 7, 5), max_runs=2)
+        heavy = Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w))
+        assert heavy.count() == plain.count()
+
+    def test_a_weighted_draw_reaches_for_content_words(self):
+        """The whole point. Uniform sampling of one page gave
+        `a truth almost ever comes the music`, five function words of seven."""
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FUNCTION_WORDS, normalize
+        w = self._page(repeat=3)
+
+        def function_fraction(space):
+            seen = space.sample(40, __import__("random").Random(5))
+            kept = [i for c in seen for line in c.lines for i in line]
+            return sum(normalize(w[i].text) in FUNCTION_WORDS
+                       for i in kept) / len(kept)
+
+        plain = function_fraction(Space(w, (5, 7, 5), max_runs=2))
+        heavy = function_fraction(
+            Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w)))
+        assert heavy < plain, f"weighted {heavy:.3f} vs uniform {plain:.3f}"
+
+    def test_a_weighted_draw_is_still_a_valid_poem(self):
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import syllables
+        w = self._page(repeat=3)
+        space = Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w))
+        for c in space.sample(25, __import__("random").Random(1)):
+            counts = [sum(syllables(w[i].text) for i in line) for line in c.lines]
+            assert counts == [5, 7, 5]
+
+    def test_a_function_word_weighs_less_than_a_content_word(self):
+        from redactor import weigh
+        from redactor.source import Word
+        got = weigh.weights([Word("the"), Word("harpoon")])
+        assert got[0] < got[1]
+
+    def test_a_word_the_page_repeats_weighs_less(self):
+        from redactor import weigh
+        from redactor.source import Word
+        got = weigh.weights([Word(t) for t in ["whale"] * 6 + ["harpoon"]])
+        assert got[0] < got[-1]
+
+    def test_every_weight_is_at_most_one(self):
+        """Weights multiply down a path, so anything above 1 would favour a
+        long form over a short one on length alone."""
+        from redactor import weigh
+        from redactor.source import Word
+        got = weigh.weights([Word(t) for t in MOBY])
+        assert got and all(0 < x <= 1 for x in got)
+
+
+class TestShortlist:
+    """The ranker used to get a prefix of a uniform draw."""
+
+    def test_the_ranker_never_sees_the_same_poem_twice(self):
+        """A thin rung used to hand it copies. On one page the ballad rung is
+        fourteen poems wide and the ranker was given sixty-two candidates
+        that were one distinct poem, then asked which was best."""
+        from redactor import ladder
+        from redactor.candidates import Candidate
+        from redactor.source import Word
+
+        words = [Word(t, left=0, top=0, width=9, height=9, line="l")
+                 for t in ["a", "whale", "the", "harpoon"]]
+
+        class OnePoem:
+            weights = None
+
+            def count(self):
+                return 1
+
+            def sample(self, k, rng=None):
+                return [Candidate(((0, 1),), 1)] * k
+
+        got = ladder._draw(OnePoem(), words, patterns=None, scheme=None,
+                           sample=60, max_draws=400, deadline=float("inf"),
+                           rng=None)
+        assert len({c.lines for c in got}) == len(got) == 1
+
+    def test_a_spent_space_stops_the_draw(self):
+        """Forty thousand draws of a space with nothing left in it is the
+        rung's whole budget spent finding what the first batch already had."""
+        from redactor import ladder
+        from redactor.candidates import Candidate
+        from redactor.source import Word
+
+        words = [Word(t, left=0, top=0, width=9, height=9, line="l")
+                 for t in ["a", "whale"]]
+
+        class OnePoem:
+            weights = None
+
+            def __init__(self):
+                self.draws = 0
+
+            def count(self):
+                return 1
+
+            def sample(self, k, rng=None):
+                self.draws += 1
+                return [Candidate(((0, 1),), 1)] * k
+
+        space = OnePoem()
+        ladder._draw(space, words, patterns=["01"], scheme=None, sample=60,
+                     max_draws=40000, deadline=float("inf"), rng=None)
+        assert space.draws <= 3, f"kept drawing a spent space {space.draws} times"
+
+    def test_the_shortlist_is_the_best_of_a_bigger_pool(self, monkeypatch):
+        from redactor import ladder
+        from redactor.source import Word
+
+        words = [Word(t, left=0, top=0, width=9, height=9, line="l")
+                 for t in ["the", "harpoon", "a", "whale"]]
+
+        class FakeSpace:
+            def __init__(self):
+                self.weights = [0.1, 1.0, 0.1, 1.0]
+                self.asked = []
+
+            def count(self):
+                return 10_000
+
+            def sample(self, k, rng=None):
+                from redactor.candidates import Candidate
+                self.asked.append(k)
+                return [Candidate(((0, 2),), 1), Candidate(((1, 3),), 1)]
+
+        space = FakeSpace()
+        got = ladder._draw(space, words, patterns=None, scheme=None, sample=1,
+                           max_draws=100, deadline=float("inf"), rng=None)
+        assert space.asked == [10], "drew the shortlist, not the pool"
+        assert got[0].lines == ((1, 3),), "kept the dull pair over the vivid one"
+
+
 class TestFormVariety:
     """The gallery held two forms out of ten, and eight were unreachable."""
 
