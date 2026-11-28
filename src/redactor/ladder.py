@@ -132,9 +132,15 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
         """The real parser, over the lines the cheap check let past.
 
         It is the only thing here that can see a line of content monosyllables
-        for what it is. About 30ms a line, so it runs on the shortlist and not
-        on the pool: ten times the draws through this would cost more than the
-        rung's whole budget.
+        for what it is, and it is the dear one: milliseconds a line against
+        microseconds for everything else, and the figure moves with the
+        machine. So it runs on the shortlist and not on the pool, where ten
+        times the draws through it would cost more than the rung is given.
+
+        Keeping it off the pool is worth most where a rung yields nothing. One
+        page's ballad rung took 21.9 seconds of a 90 second budget to come
+        back empty, and comes back empty in 0.1 with the parser behind the
+        gate that stops a spent space instead of in front of it.
 
         One violation is the measured line between a metre a reader would allow
         and one it would not. On 165 accepted pentameters from a single page, a
