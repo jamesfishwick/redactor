@@ -84,10 +84,16 @@ def _why(err) -> str:
     # string, so assuming an object here raised AttributeError from inside an
     # `except HTTPError` and killed the run that was trying to report the
     # refusal. Both shapes are real.
-    err = payload.get("error")
-    if isinstance(err, dict):
-        err = err.get("message")
-    return err if isinstance(err, str) and err else str(payload)[:300]
+    # The payload itself may be a bare string, null or a list. Guarding only
+    # what sits under "error" left the same AttributeError on the same path,
+    # which is a reporting path: it fires from inside `except HTTPError` and
+    # nothing upstream wraps it.
+    if not isinstance(payload, dict):
+        return str(payload)[:300]
+    reason = payload.get("error")
+    if isinstance(reason, dict):
+        reason = reason.get("message")
+    return reason if isinstance(reason, str) and reason else str(payload)[:300]
 
 
 def by_gateway(candidates, words, url: str, connection: str | None = None,

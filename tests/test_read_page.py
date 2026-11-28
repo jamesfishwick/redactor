@@ -400,7 +400,9 @@ class TestConnectionOverrideIsScoped:
 
     def test_the_bare_override_only_answers_for_openrouter(self, monkeypatch):
         from redactor import rank
-        monkeypatch.delenv("REDACTOR_STEEL_CONNECTION", raising=False)
+        for var in ("REDACTOR_STEEL_CONNECTION",
+                    "REDACTOR_OPENROUTER_CONNECTION"):
+            monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("REDACTOR_CONNECTION", "pinned-openrouter")
         monkeypatch.setattr(rank.urllib.request, "urlopen",
                             lambda *a, **k: (_ for _ in ()).throw(OSError()))
@@ -539,3 +541,73 @@ class TestSteelSaysWhy:
         said = []
         assert dom.via_steel("u", log=said.append) is None
         assert "no steel connector" in said[0]
+
+
+class TestSteelBranchInReadPage:
+    """Every branch of the Steel stage, none of which the suite reached."""
+
+    def _run(self, monkeypatch, tmp_path, dom_words, steel_read, least=120):
+        from redactor import dom, source
+
+        def fake_read(url, png, **kw):
+            if kw.get("html") is not None:
+                return steel_read(png)
+            return (dom.Read(dom_words, str(png), "DOM title", [])
+                    if dom_words else None)
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        monkeypatch.setattr(dom, "via_steel", lambda url, log=None: "<html>x")
+        monkeypatch.setattr(source, "screenshot",
+                            lambda url, png, **kw: tmp_path / "ocr.png")
+        monkeypatch.setattr(source, "page_html", lambda url: None)
+        monkeypatch.setattr(source, "from_image", lambda png, **kw: [])
+        said = []
+        got = dom.read_page("u", tmp_path / "page.png", least=least,
+                            log=said.append)
+        return got, said
+
+    def test_a_better_steel_read_wins_and_keeps_its_own_image(
+            self, monkeypatch, tmp_path):
+        from redactor import dom
+
+        def steel(png):
+            return dom.Read(words(200, "s"), str(png), "DOM title", [])
+
+        got, _ = self._run(monkeypatch, tmp_path, words(5, "d"), steel)
+        assert got is not None
+        w, shot = got
+        assert next(x.text for x in w) == "s0"
+        # The capture must be the one the winning words were measured against.
+        assert shot.name.endswith(".steel.png")
+
+    def test_a_shorter_steel_read_is_refused(self, monkeypatch, tmp_path):
+        from redactor import dom
+
+        def steel(png):
+            return dom.Read(words(2, "s"), str(png), "DOM title", [])
+
+        # Steel only runs when the DOM read is under `least`, so a refused
+        # Steel read leaves a read that was already too thin and the page is
+        # given up. The log is the observable.
+        got, said = self._run(monkeypatch, tmp_path, words(50, "d"), steel,
+                              least=100)
+        assert got is None
+        assert any("keeping the DOM read" in m for m in said)
+
+    def test_a_different_title_is_refused(self, monkeypatch, tmp_path):
+        # Steel follows its own redirects, so more words can be another page.
+        from redactor import dom
+
+        def steel(png):
+            return dom.Read(words(300, "s"), str(png), "Elsewhere", [])
+
+        got, said = self._run(monkeypatch, tmp_path, words(50, "d"), steel,
+                              least=100)
+        assert got is None, "a redirect elsewhere must not be published"
+        assert any("Elsewhere" in m for m in said)
+
+    def test_steel_returning_nothing_says_so(self, monkeypatch, tmp_path):
+        got, said = self._run(monkeypatch, tmp_path, words(5, "d"),
+                              lambda png: None)
+        assert got is None
+        assert any("would not read" in m for m in said)

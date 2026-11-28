@@ -133,10 +133,16 @@ CHALLENGE = (
     "request blocked",
     "unusual traffic",
     "are you a robot",
-    # A consent wall is the same shape of mistake: a page that answers, with
-    # words on it, that is not the page. The chrome filter used to catch these
-    # structurally, and `_choose` now has a branch that can let one through,
-    # so they are named here too. These phrases are near-unique to the form.
+)
+
+# A consent wall is the same shape of mistake, a page that answers with words
+# on it that is not the page, and `_choose` has a branch that can let one
+# through. These are kept apart from CHALLENGE because they are collocations
+# rather than interstitial boilerplate: an article about privacy law says
+# "legitimate interest" and a finance page says "manage options", and judged
+# against every read they refused ordinary prose. They apply only where the
+# furniture filter was bypassed, which is the only place the exposure exists.
+CONSENT = (
     "we and our partners",
     "manage options",
     "legitimate interest",
@@ -146,9 +152,11 @@ CHALLENGE = (
 )
 
 
-def is_challenge(words) -> bool:
+def is_challenge(words, consent: bool = False) -> bool:
+    """Is this the wrong page? `consent` widens it to consent-wall wording."""
     text = " ".join(getattr(w, "text", w) for w in words[:80]).lower()
-    return any(phrase in text for phrase in CHALLENGE)
+    phrases = CHALLENGE + CONSENT if consent else CHALLENGE
+    return any(phrase in text for phrase in phrases)
 
 
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
@@ -219,7 +227,11 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 # poem came from where it did.
                 head = " ".join(w["t"] for w in kept[:7])
                 log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
-            if not kept or is_challenge([w["t"] for w in kept]):
+            if not kept or is_challenge([w["t"] for w in kept],
+                                        consent=rescued):
+                if log:
+                    log("this reads as the wrong page, so it is refused"
+                        if kept else "the page gave no usable words")
                 browser.close()
                 return None
             clip = _clip(kept, width)
@@ -456,21 +468,33 @@ def _based(html: str, url: str) -> str:
     # write (`agent.URL_IN_TITLE`, whose `\S+` admits a quote). Unescaped it
     # closes the attribute and the rest becomes live markup in a browser
     # launched `--no-sandbox`.
-    parts = _url.urlsplit(url)
+    try:
+        parts = _url.urlsplit(url)
+    except ValueError:      # "Invalid IPv6 URL" on a bracket the title admits
+        return html
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return html
     tag = f'<base href="{_html.escape(url, quote=True)}">'
 
-    if _re.search(r"<base\s", _re.sub(r"<!--.*?-->", "", html, flags=_re.DOTALL),
-                  _re.IGNORECASE):
+    # Comments are blanked rather than removed, so offsets into this copy are
+    # still offsets into the real markup. Searching the stripped copy for the
+    # base and the raw one for the head put the tag inside a comment, which
+    # left the page with no base at all.
+    bare = _re.sub(r"<!--.*?-->", lambda m: " " * len(m.group()), html,
+                   flags=_re.DOTALL)
+    if _re.search(r"<base\s", bare, _re.IGNORECASE):
         return html
-    head = _re.search(r"<head[^>]*>", html, _re.IGNORECASE)
+    head = _re.search(r"<head[^>]*>", bare, _re.IGNORECASE)
     if head:
         return html[:head.end()] + tag + html[head.end():]
     # After any doctype. Ahead of it the doctype is no longer first, Chromium
     # parses in quirks mode, and every box this module measures comes from a
     # layout the page never had.
-    doctype = _re.match(r"\s*<!DOCTYPE[^>]*>", html, _re.IGNORECASE)
+    # A BOM or a leading comment counts as content, so anchoring on whitespace
+    # alone still left the tag ahead of the doctype. Saved pages routinely
+    # carry one.
+    doctype = _re.match(r"(?:\ufeff|\s|<!--.*?-->)*<!DOCTYPE[^>]*>", bare,
+                        _re.IGNORECASE | _re.DOTALL)
     if doctype:
         return html[:doctype.end()] + tag + html[doctype.end():]
     return tag + html
