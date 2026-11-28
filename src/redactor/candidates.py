@@ -178,9 +178,13 @@ class Space:
     MAX_WORDS = 15000
 
     def __init__(self, words, form, max_runs: int = 2, meter: str | None = None,
-                 scheme: str | None = None, parts: dict | None = None):
+                 scheme: str | None = None, parts: dict | None = None,
+                 weights: list[float] | None = None):
         if len(words) > self.MAX_WORDS:
             words = words[:self.MAX_WORDS]
+            if weights is not None:
+                weights = weights[:self.MAX_WORDS]
+        self.weights = weights
         self.w = words
         self.form = tuple(form)
         self.max_runs = max_runs
@@ -210,6 +214,7 @@ class Space:
                 st = stress(word.text)
                 self.stress.append(st if st and len(st) == n else "?" * n)
         self._table = None
+        self._wtable = None
 
     def _closes(self, i, ln, u, s) -> bool:
         """May word i end line ln, given what that line has to rhyme with?"""
@@ -235,20 +240,30 @@ class Space:
         return ((((i * (len(self.form) + 1) + ln) * self._U + u)
                  * self._R + r) * 2 + p)
 
-    def _build(self):
+    def _build(self, weights: list[float] | None = None):
         """One flat list, filled from the last word backwards.
 
         Nested lists cost an object header per cell, which a page of this size
         cannot afford. Walking i downwards works because a cell only ever reads
         cells at i+1.
+
+        Unweighted, a cell counts the whole poems that lie down its branch, and
+        `sample` descending in proportion to that is what makes the draw
+        uniform. Given `weights`, a cell instead holds the total weight of
+        those poems, each one the product of the weights of the words it keeps.
+        The same descent then favours the words the weights favour, which is
+        the only reason a sampler reading a 2.5-billion space with sixty draws
+        has any chance of returning something worth reading.
         """
         n, form, syl, line = len(self.w), self.form, self.syl, self.line
         L = len(form)
         self._U = U = max(form) + 1
         self._R = R = self.max_runs + 1
-        table = [0] * ((n + 1) * (L + 1) * U * R * 2)
+        table = [0.0 if weights else 0] * ((n + 1) * (L + 1) * U * R * 2)
 
         for i in range(n, -1, -1):
+            # Hoisted: the branch belongs to the word, not to its 2(L+1)UR cells.
+            wi = weights[i] if weights is not None and i < n else None
             for ln in range(L, -1, -1):
                 for u in range(U - 1, -1, -1):
                     for r in range(R):
@@ -270,30 +285,46 @@ class Space:
                             if (u + s <= form[ln] and nr <= self.max_runs
                                     and self._fits(i, ln, u)
                                     and self._closes(i, ln, u, s)):
-                                total += table[self._idx(i + 1, ln, u + s, nr, 1)]
+                                down = table[self._idx(i + 1, ln, u + s, nr, 1)]
+                                total += down if wi is None else down * wi
                             table[at] = total
-        self._table = table
+        return table
 
     def count(self) -> int:
         if self._table is None:
-            self._build()
+            self._table = self._build()
         return self._table[self._idx(0, 0, 0, 0, 0)]
 
     def sample(self, k: int, rng=None) -> list[Candidate]:
-        """Draw k poems uniformly at random from the whole space.
+        """Draw k poems at random from the whole space.
 
-        Uniform because each branch is taken in proportion to how many whole
-        poems lie down it, which is what the table already holds. Without this
-        a ranker sees only whichever corner of the page the walk reached first.
+        Each branch is taken in proportion to what the table holds for it,
+        which without weights is how many whole poems lie down it, so the draw
+        is uniform. Without this a ranker sees only whichever corner of the
+        page the walk reached first.
+
+        With weights the table holds weight rather than count and the identical
+        descent draws in proportion to that instead. Uniform is the wrong
+        target once the space runs to billions: sixty uniform draws out of
+        2.5 billion is sixty poems nobody chose.
         """
         import random
         rng = rng or random.Random()
-        if self._table is None:
-            self._build()
         if not self.count():
             return []
+        # Weighting is for choosing among many. Asking for as many as exist
+        # is not choosing, and a weighted draw there only costs coverage: one
+        # page's ballad rung holds fourteen poems, and weighted it returned
+        # the same one over and over until the rung gave up and the page
+        # yielded nothing at all.
+        if self.weights is None or self.count() <= k:
+            t = self._table
+        else:
+            if self._wtable is None:
+                self._wtable = self._build(self.weights)
+            t = self._wtable
         n, form, syl, line = len(self.w), self.form, self.syl, self.line
-        t, out = self._table, []
+        out = []
         for _ in range(k):
             i, ln, u, r, p = 0, 0, 0, 0, 0
             lines, cur = [], []
