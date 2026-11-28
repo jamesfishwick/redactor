@@ -478,10 +478,32 @@ class TestCoverageAndWindow:
         assert bottom <= 4000
 
     def test_a_one_line_poem_still_gets_a_page(self):
+        """Smaller than `PAGE_LINES`, because `EMPTY_RUN` stops the growth
+        before the floor is reached. Still a page rather than a strip."""
         from redactor import render
         ws = self._words([n * 20 for n in range(40)])
         shown = sum(hi - lo + 1 for lo, hi in render.window(ws, keep=[0]))
-        assert shown >= render.PAGE_LINES
+        assert shown >= render.EMPTY_RUN + 1
+
+    def test_the_window_never_shows_a_long_empty_stretch(self):
+        """What `PAGE_LINES` alone allowed: a poem of one line dragging ten
+        empty lines either side, and a page of display type turning that into
+        2,736 pixels holding sixty of poem."""
+        from redactor import render
+        for n in (40, 200, 660):
+            ws = self._words([i * 20 for i in range(n)])
+            lines = render._bands(ws)
+            for keep in ([0], [n // 2], [0, n - 1], [n // 3, 2 * n // 3]):
+                held = {m for i in keep for m, (t, b) in enumerate(lines)
+                        if t <= ws[i].top <= b}
+                worst = run = 0
+                # Not reset between ranges: they abut in the stacked image, so
+                # the reader sees one stretch across the seam.
+                for lo, hi in render.window(ws, keep):
+                    for m in range(lo, hi + 1):
+                        run = 0 if m in held else run + 1
+                        worst = max(worst, run)
+                assert worst <= render.EMPTY_RUN, f"{n} lines, keep {keep}"
 
     def test_the_window_grows_to_a_page_on_any_arrangement(self):
         """The growth loop has no stop of its own; it relies on the union
@@ -491,7 +513,7 @@ class TestCoverageAndWindow:
             ws = self._words([i * 20 for i in range(n)])
             for keep in ([0], [n - 1], [0, n - 1], list(range(n))):
                 shown = sum(hi - lo + 1 for lo, hi in render.window(ws, keep))
-                assert shown >= min(render.PAGE_LINES, n)
+                assert shown >= min(render.EMPTY_RUN + 1, n)
 
     def test_the_window_centres_on_the_poem(self):
         from redactor import render
@@ -1085,8 +1107,9 @@ class TestFraming:
                                                         tmp_path):
         """What the old framing got wrong: a band cut to the glyphs.
 
-        Eight line pitches is the floor here because the window divides its
-        line budget between the two bands.
+        Three line pitches is the floor here: the window gives each band
+        `EMPTY_RUN // 2` lines on the end that faces the other, because the
+        two meet in the stacked image.
         """
         calls = self._calls(monkeypatch, tmp_path,
                             [n * 30 for n in range(200)], [0, 199], 9000)
@@ -1094,7 +1117,7 @@ class TestFraming:
             if "-crop" not in c:
                 continue
             geom = c[c.index("-crop") + 1]
-            assert int(geom.split("x")[1].split("+")[0]) >= 8 * 30
+            assert int(geom.split("x")[1].split("+")[0]) >= 3 * 30
 
     def test_the_bands_stay_in_page_coordinates(self, monkeypatch, tmp_path):
         """Both styles composite onto the page, so a band needs no shift."""
