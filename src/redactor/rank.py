@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import urllib.error
 import urllib.request
 
@@ -38,8 +39,11 @@ Page: {url}
 
 {listing}
 
-Reply with the number of the best poem, then a newline, then one sentence on what \
-it does. Nothing else."""
+Score every poem out of 5. One line for each, numbered as above, in the form
+
+3: what it does, in one sentence
+
+Nothing else."""
 
 
 def arbitrary(candidates, seed: int | None = None):
@@ -76,6 +80,49 @@ def _why(err) -> str:
         return str(getattr(err, "reason", "")) or "no reason given"
     message = (payload.get("error") or {}).get("message")
     return message or str(payload)[:300]
+
+
+_SCORED = re.compile(r"^\s*(\d+)\s*[:.)]\s*([0-5])\b[\s:.\-]*(.*)$")
+
+
+def _pick(text: str, pool, log=None):
+    """The best-scored poem and what the model said about it.
+
+    Scores rather than a winner, because a number per poem is comparable
+    across pages and across runs while "poem 14" is comparable with nothing.
+    That is also what would let the per-word weights be fitted to this
+    judgement later rather than guessed at.
+
+    A model that answers in the older shape, one index and a sentence, is
+    still understood. Drift in the reply is not a reason to publish nothing.
+    """
+    scored = []
+    for raw in text.splitlines():
+        # Models emphasise the numbers often enough to matter, and a stray
+        # asterisk would otherwise land in the sentence or lose the line.
+        m = _SCORED.match(raw.replace("*", "").replace("`", ""))
+        if not m:
+            continue
+        n, score, note = int(m.group(1)) - 1, int(m.group(2)), m.group(3)
+        if 0 <= n < len(pool):
+            scored.append((score, n, note.strip()))
+    if scored:
+        if log:
+            best = max(s for s, _, _ in scored)
+            log(f"scored {len(scored)} of {len(pool)}, best {best} of 5")
+        score, n, note = max(scored)
+        return pool[n], note
+
+    head, _, note = text.partition("\n")
+    digits = "".join(ch for ch in head if ch.isdigit())
+    if not digits:
+        return None
+    idx = int(digits) - 1
+    if not 0 <= idx < len(pool):
+        return None
+    if log:
+        log("the model answered with one index rather than scores")
+    return pool[idx], note.strip()
 
 
 def by_gateway(candidates, words, url: str, connection: str | None = None,
@@ -119,14 +166,7 @@ def by_gateway(candidates, words, url: str, connection: str | None = None,
     except (KeyError, IndexError, TypeError):
         return None
 
-    head, _, note = text.partition("\n")
-    digits = "".join(ch for ch in head if ch.isdigit())
-    if not digits:
-        return None
-    idx = int(digits) - 1
-    if not 0 <= idx < len(pool):
-        return None
-    return pool[idx], note.strip()
+    return _pick(text, pool, log)
 
 
 def by_claude_code(candidates, words, url: str, shortlist: int = 60,
@@ -160,14 +200,7 @@ def by_claude_code(candidates, words, url: str, shortlist: int = 60,
         if log:
             log("the claude binary is present but not logged in")
         return None
-    head, _, note = text.partition("\n")
-    digits = "".join(ch for ch in head if ch.isdigit())
-    if not digits:
-        return None
-    idx = int(digits) - 1
-    if not 0 <= idx < len(pool):
-        return None
-    return pool[idx], note.strip()
+    return _pick(text, pool, log)
 
 
 def by_model(candidates, words, url: str, *, log=None, **kw):
