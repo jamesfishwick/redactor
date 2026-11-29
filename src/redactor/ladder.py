@@ -19,6 +19,7 @@ almost never as a sentence, which makes it a last resort rather than a goal.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 
@@ -83,24 +84,44 @@ class Rung:
 
 
 OVERSAMPLE = 10
-"""Candidates drawn for each one the ranker is handed.
+"""Candidates drawn for each one kept in the shortlist `_draw` returns.
 
-The ranker used to see `candidates[:shortlist]`, a prefix of a list that was
-itself a uniform draw, so it chose the best of sixty accidents. Drawing ten
-times as many and keeping the best of them costs only the cheap gates, because
-the expensive one runs on the shortlist rather than the pool."""
+The shortlist was a prefix of a single uniform draw, so the ranker chose the
+best of sixty accidents. Drawing ten times as many and keeping the best
+weighted of them costs only the cheap gates. The expensive one walks the sorted
+pool and stops once the shortlist is full, so it sees roughly a shortlist's
+worth wherever most draws survive."""
+
+DRY_BATCHES = 3
+"""Batches of nothing but repeats that end a draw.
+
+One is not enough once the draw is weighted, because a weighted sampler shows
+its favourites first and repeats them while plenty is still unseen.
+"""
 
 
 def _mean_weight(space, c) -> float:
     """What the sampler thought of this poem, per word it keeps.
 
-    Per word rather than total, so a form of fourteen lines is not ranked above
-    one of three for being longer."""
-    w = getattr(space, "weights", None)
+    The geometric mean, because that is the quantity the table scores. A cell
+    accumulates a product over kept words, so ranking by an arithmetic mean
+    ranks by something else: on one page's 918 poems the two orders disagreed
+    on 37,596 of 420,903 pairs, and an arithmetic mean is blind to a single very
+    bad word, which is the case the weighting exists to catch.
+
+    Per word rather than total, because a product over weights in (0, 1] shrinks
+    with every word a poem keeps, so a total would rank by how few words a poem
+    has. Forms are never compared this way, since `climb` returns at the first
+    rung that yields and every candidate in a pool shares one form. What this
+    separates is poems of the same form that keep different numbers of words.
+    """
+    w = space.weights
     if not w:
         return 0.0
     idx = [i for line in c.lines for i in line]
-    return sum(w[i] for i in idx) / len(idx) if idx else 0.0
+    if not idx:
+        return 0.0
+    return math.exp(sum(math.log(w[i]) for i in idx) / len(idx))
 
 
 def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
@@ -134,13 +155,15 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
         It is the only thing here that can see a line of content monosyllables
         for what it is, and it is the dear one: milliseconds a line against
         microseconds for everything else, and the figure moves with the
-        machine. So it runs on the shortlist and not on the pool, where ten
-        times the draws through it would cost more than the rung is given.
+        machine. So it walks the sorted pool and stops once the shortlist is
+        full, which at the acceptance rate below is roughly a shortlist's worth
+        and on a rung the parser rejects outright is the whole pool.
 
-        Keeping it off the pool is worth most where a rung yields nothing. One
-        page's ballad rung took 21.9 seconds of a 90 second budget to come
-        back empty, and comes back empty in 0.1 with the parser behind the
-        gate that stops a spent space instead of in front of it.
+        Running it behind the draw rather than inside it is worth most where a
+        rung yields nothing. One page's ballad rung took 21.9s of its 90s
+        budget to come back empty, and comes back empty in 0.1s with the parser
+        behind the gate that stops a spent space instead of in front of it.
+        Same machine for both, so the ratio is the claim and not the seconds.
 
         One violation is the measured line between a metre a reader would allow
         and one it would not. On 165 accepted pentameters from a single page, a
@@ -158,9 +181,10 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
                 return False
         return True
 
-    # Never ask for more than the space holds. One page's ballad rung is
-    # fourteen poems wide, and drawing six hundred from it returns the same
-    # fourteen over and over.
+    # Cap the oversample at the size of the space, since drawing six hundred
+    # from a rung that holds fourteen poems returns the same fourteen over and
+    # over. Never below `sample`, though: the shortlist is handed on whole, and
+    # a thin rung should still offer everything it has.
     want = min(sample * oversample, max(sample, space.count()))
 
     def unseen(batch, seen):
@@ -171,9 +195,10 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
         it was asked which of them was best.
 
         Tracked over everything drawn rather than everything kept, because the
-        two answer different questions. A batch that is all repeats means the
-        sampler has run out of space to show. A batch that is all rejects
-        means the gate is strict, which is what the draw budget is for.
+        two answer different questions. A batch of nothing but repeats means
+        the sampler is covering ground it has already shown. A batch that is
+        all rejects means the gate is strict, which is what the draw budget is
+        for.
         """
         # Added one at a time: a batch repeats itself as readily as two
         # batches do, and collecting first would let every copy through.
@@ -185,15 +210,16 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
         return new
 
     if not patterns and not scheme:
-        # Every draw passes the gates, so there is nothing for a budget to
-        # bound. Gating this too meant a spent budget skipped the easy rungs as
-        # well, and the climb returned nothing from a page that would have
-        # given a haiku at once.
+        # Every draw passes the gates, so nothing here can reject and the only
+        # work is the draw itself. Gating this on the budget too meant a spent
+        # budget skipped the easy rungs as well, and the climb returned nothing
+        # from a page that would have given a haiku at once. It is one call, so
+        # it is bounded by `want` even though it no longer reads the deadline.
         pool = unseen(space.sample(want, rng), set())
         pool.sort(key=lambda c: -_mean_weight(space, c))
         return pool[:sample]
 
-    pool, seen, tries = [], set(), 0
+    pool, seen, tries, dry = [], set(), 0, 0
     limit = min(cap, max_draws) if cap else max_draws
     while (len(pool) < want and tries < limit
            and time.monotonic() < deadline):
@@ -202,17 +228,34 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
             break
         tries += len(batch)
         new = unseen(batch, seen)
-        if not new:
-            break               # the sampler is repeating itself
+        # One empty batch is not an empty space. Under a uniform draw it was
+        # close enough, but a weighted draw returns its favourites first, so
+        # early batches repeat while plenty is still unseen: on one 918-poem
+        # rung a weighted draw stopped at 286 to 341 distinct poems across
+        # three seeds where a uniform draw reached 897. Several in a row is the
+        # signal, and the count resets on any progress.
+        dry = dry + 1 if not new else 0
+        if dry >= DRY_BATCHES:
+            break
         pool += [c for c in new if cheap(c)]
 
     pool.sort(key=lambda c: -_mean_weight(space, c))
     kept = []
     for c in pool:
-        if len(kept) >= sample or time.monotonic() >= deadline:
+        if len(kept) >= sample:
             break
         if parses(c):
             kept.append(c)
+        # Checked after the append, not before it. Checking first discarded a
+        # pool that had cleared every cheap gate the moment the draw loop ran
+        # the clock out, because that loop exits *when* the deadline passes: a
+        # 2,919-poem rung came back with nothing where the budgeted loop it
+        # replaced returned what it had.
+        if time.monotonic() >= deadline:
+            break
+    # Whatever was vetted, and nothing that was not. Handing back the unvetted
+    # pool would fill the gap with poems the parser never saw, which trades an
+    # empty rung for a quiet drop in what gets published.
     return kept
 
 
@@ -292,12 +335,13 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
             for _count, part in scored:
                 trial = Space(words, FORMS[name], max_runs=max_runs,
                               meter=meter, scheme=scheme, parts={"A": part},
-                              weights=w)
+                              weights=w, ask=sample)
                 # A class giving nothing usable in twenty batches is not worth
                 # the time the next class needs.
                 got = _draw(trial, words, patterns=patterns, scheme=scheme,
                            sample=sample, max_draws=max_draws,
-                           deadline=deadline, rng=rng, cap=sample * 20)
+                           deadline=deadline, rng=rng,
+                           cap=sample * 20 * OVERSAMPLE)
                 if len(got) >= want:
                     space, drawn = trial, got
                     break
@@ -308,7 +352,7 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
             pool = space.count()
         else:
             space = Space(words, FORMS[name], max_runs=max_runs,
-                          meter=meter, weights=w)
+                          meter=meter, weights=w, ask=sample)
             pool = space.count()
             if pool < want:
                 continue

@@ -147,6 +147,14 @@ def _parser():
     return prosodic
 
 
+INF_VIOLATIONS = float("inf")
+"""What a line that could not be parsed scores.
+
+Distinct from None, which means no parser is installed. A failed parse costs its
+candidate, an absent parser leaves the cheap stress check in charge.
+"""
+
+
 def violations(words: list[str]) -> float | None:
     """How badly a line breaks the metre, by Optimality Theory, or None.
 
@@ -177,7 +185,12 @@ def violations(words: list[str]) -> float | None:
     try:
         return float(parser.Text(" ".join(words)).parse().best[0].score)
     except Exception:  # noqa: BLE001 - any parse failure is one lost candidate
-        return None
+        # Not None. A caller cannot tell an absent parser from a line that blew
+        # up if both answer the same way, and the two deserve opposite
+        # treatment: no parser means the cheap check stands, while a line that
+        # cannot be parsed should cost its candidate. This docstring already
+        # said so and the return value contradicted it.
+        return INF_VIOLATIONS
 
 
 def content_words(words: list[str]) -> int:

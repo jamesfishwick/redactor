@@ -25,11 +25,16 @@ FUNCTION_WEIGHT = 0.25
 Lexical density is the one signal available without a corpus, and it is the
 difference between a poem and a page's connective tissue: sampling a 300-word
 page uniformly for a pentameter gave `a truth almost ever comes the music`,
-which is five function words out of seven and scans perfectly."""
+which carries two words off `FUNCTION_WORDS` out of seven and scans perfectly.
+A reader counts four, since `almost` and `ever` do no more work here. Either
+count is the complaint."""
 
 RARITY_FLOOR = 0.5
-"""Weight for the word repeated most on the page, against 1.0 for a word used
-once.
+"""Multiplier for the content word repeated most on the page, against 1.0 for a
+word used once.
+
+It scales whatever the density step left, so a function word repeated most
+lands at `FUNCTION_WEIGHT * RARITY_FLOOR`, which is 0.125 and not 0.5.
 
 There is no frequency corpus in this package and nothing here adds one. A
 word's count within the page is the better signal anyway: it measures what is
@@ -41,16 +46,26 @@ def weights(words, function_weight: float = FUNCTION_WEIGHT,
             rarity_floor: float = RARITY_FLOOR) -> list[float]:
     """A weight per word, for `Space(weights=...)`.
 
-    Multiplicative down a path, so a poem's weight is the product over the
-    words it keeps. Each weight sits in (0, 1] and a poem of n words is
-    therefore worth at most 1, which keeps forms of different lengths
-    comparable: were content words worth more than 1, a long form would
-    outweigh a short one on length alone and the ladder would tilt without
-    anybody choosing that.
+    Multiplicative down a path, so a poem's weight is the product over the words
+    it keeps. Each weight sits in (0, 1], which bounds a path at 1 and keeps the
+    table's arithmetic from growing with the form. It also means the draw leans
+    toward poems that keep fewer, heavier words, since the bound binds harder
+    the more factors a path carries. Weights above 1 would invert that into a
+    runaway preference for length, which nothing here wants.
+
+    Rarity is normalised against the most repeated *content* word, not the most
+    repeated word. On any English page the commonest token is a function word,
+    and using it set the denominator so high that rarity stopped separating the
+    words the sampler actually chooses between. On a page of 900 `the`, 50
+    `agent` and 2000 distinct tokens, `agent` weighed 0.9727 against 1.0000 for
+    a word used once, a gap of 2.7% against the eightfold step density applies.
+    Against the content scale it weighs 0.5000, so the content words on that
+    page span the twofold range the floor is set to give them.
     """
     texts = [normalize(getattr(w, "text", w)) for w in words]
     seen = Counter(t for t in texts if t)
-    most = max(seen.values(), default=1)
+    content = [n for t, n in seen.items() if t not in FUNCTION_WORDS]
+    most = max(content, default=1)
 
     out = []
     for t in texts:
@@ -60,8 +75,10 @@ def weights(words, function_weight: float = FUNCTION_WEIGHT,
             continue
         w = function_weight if t in FUNCTION_WORDS else 1.0
         if most > 1:
-            # Linear in how often the page repeats it, down to the floor.
-            share = (seen[t] - 1) / (most - 1)
+            # Linear in how often the page repeats it, down to the floor. A
+            # function word can outrun the content scale, so the share is
+            # clamped and it simply bottoms out.
+            share = min(1.0, (seen[t] - 1) / (most - 1))
             w *= 1.0 - share * (1.0 - rarity_floor)
         out.append(w)
     return out

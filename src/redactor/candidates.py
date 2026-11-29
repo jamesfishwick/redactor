@@ -154,6 +154,17 @@ class Enumerator:
         )
 
 
+def _keep_factor(weights, i: int) -> float:
+    """What keeping word `i` multiplies its subproblem by.
+
+    `Space._build` folds this into each cell and `Space.sample` divides by the
+    cell to pick a branch, so the two have to agree on it. They were written
+    apart once and did not: the build multiplied and the descent did not, which
+    is invisible in both halves read alone.
+    """
+    return weights[i]
+
+
 class Space:
     """The whole candidate space of one page, counted bottom-up and sampled.
 
@@ -179,12 +190,23 @@ class Space:
 
     def __init__(self, words, form, max_runs: int = 2, meter: str | None = None,
                  scheme: str | None = None, parts: dict | None = None,
-                 weights: list[float] | None = None):
+                 weights: list[float] | None = None, ask: int = 0):
         if len(words) > self.MAX_WORDS:
             words = words[:self.MAX_WORDS]
             if weights is not None:
                 weights = weights[:self.MAX_WORDS]
+        if weights is not None:
+            # A caller who hands a vector the wrong length gets an IndexError
+            # from the middle of the table build, naming neither the caller nor
+            # the length. An all-zero vector is worse: every branch scores zero,
+            # nothing is ever kept, and `sample` spins instead of returning.
+            if len(weights) != len(words):
+                raise ValueError(
+                    f"weights has {len(weights)} entries for {len(words)} words")
+            if not any(weights):
+                raise ValueError("weights are all zero, so no poem can be drawn")
         self.weights = weights
+        self.ask = ask
         self.w = words
         self.form = tuple(form)
         self.max_runs = max_runs
@@ -215,6 +237,7 @@ class Space:
                 self.stress.append(st if st and len(st) == n else "?" * n)
         self._table = None
         self._wtable = None
+        self._count = None
 
     def _closes(self, i, ln, u, s) -> bool:
         """May word i end line ln, given what that line has to rhyme with?"""
@@ -263,7 +286,8 @@ class Space:
 
         for i in range(n, -1, -1):
             # Hoisted: the branch belongs to the word, not to its 2(L+1)UR cells.
-            wi = weights[i] if weights is not None and i < n else None
+            wi = (_keep_factor(weights, i)
+                  if weights is not None and i < n else None)
             for ln in range(L, -1, -1):
                 for u in range(U - 1, -1, -1):
                     for r in range(R):
@@ -291,9 +315,51 @@ class Space:
         return table
 
     def count(self) -> int:
-        if self._table is None:
-            self._table = self._build()
-        return self._table[self._idx(0, 0, 0, 0, 0)]
+        """How many poems the space holds, exactly.
+
+        Cached as a scalar so the integer table it came from can be released
+        once a weighted table replaces it. The figure is printed in the gallery
+        and compared against the climb's threshold, so it stays an exact
+        integer and is never read off the float table.
+        """
+        if self._count is None:
+            if self._table is None:
+                self._table = self._build()
+            self._count = self._table[self._idx(0, 0, 0, 0, 0)]
+        return self._count
+
+    WEIGHT_RATIO = 4
+    """How many times the ask a space must hold before the draw is weighted.
+
+    Weighting concentrates the draw, so on a space barely larger than the ask it
+    costs coverage without buying choice. One page's ballad rung holds fourteen
+    poems, and weighted it returned the same one over and over until the rung
+    gave up and the page yielded nothing at all.
+
+    The test that matters is whether a weighted draw can still fill the ask with
+    distinct poems, and it is measured rather than assumed. Drawing `want` from
+    spaces of 94 to 358 poems against an ask of 60, the last space that could
+    not fill it holds 2.3x the ask and the first that could holds 2.4x. Four
+    leaves margin: at 4x the draw came back with 80 distinct poems.
+
+    A space smaller than this draws uniformly, which is the behaviour every
+    space had before weighting existed.
+    """
+
+    def _draws_weighted(self) -> bool:
+        """Whether `sample` descends the weighted table.
+
+        Decided from the space and the caller's ask, never from a batch size.
+        Keying it on `k` tied the answer to a quantity `ladder._draw` derives
+        from `count()` itself, so `count() <= k` held by construction for every
+        space between the ask and ten times it, and weighting was inert across
+        that whole band. In the metered path the batch also shrinks as the
+        budget is spent, which moved the boundary inside a single call and left
+        one rung's pool a mixture of two distributions.
+        """
+        if self.weights is None:
+            return False
+        return self.count() >= max(1, self.ask) * self.WEIGHT_RATIO
 
     def sample(self, k: int, rng=None) -> list[Candidate]:
         """Draw k poems at random from the whole space.
@@ -303,26 +369,36 @@ class Space:
         is uniform. Without this a ranker sees only whichever corner of the
         page the walk reached first.
 
-        With weights the table holds weight rather than count and the identical
-        descent draws in proportion to that instead. Uniform is the wrong
-        target once the space runs to billions: sixty uniform draws out of
-        2.5 billion is sixty poems nobody chose.
+        With weights the table holds weight instead of count, and the descent
+        draws in proportion to that. Uniform is the wrong target once the space
+        runs to billions: sixty uniform draws out of a space of that size is
+        sixty poems nobody chose.
+
+        The keep branch must be weighted here as well as in `_build`, because a
+        cell holds `skip + w[i] * down` and the branch is only worth its own
+        share of that. Reading the child cell raw instead cancels the weight out
+        of every decision, which left the draw 0.3751 in total variation from
+        the weights it was built with, against 0.0116 once the factor is
+        applied. Both loops take the factor from `_keep_factor` so neither can
+        be changed alone.
         """
         import random
         rng = rng or random.Random()
         if not self.count():
             return []
-        # Weighting is for choosing among many. Asking for as many as exist
-        # is not choosing, and a weighted draw there only costs coverage: one
-        # page's ballad rung holds fourteen poems, and weighted it returned
-        # the same one over and over until the rung gave up and the page
-        # yielded nothing at all.
-        if self.weights is None or self.count() <= k:
-            t = self._table
-        else:
+        if self._draws_weighted():
             if self._wtable is None:
                 self._wtable = self._build(self.weights)
+                # Nothing reads the integer table once this space draws
+                # weighted: the count is already cached, and the choice of
+                # table cannot change for a given space. Holding both doubled
+                # what a rung costs, against a word cap that was measured
+                # against one table.
+                self._table = None
             t = self._wtable
+        else:
+            t = self._table
+        w = self.weights if t is self._wtable else None
         n, form, syl, line = len(self.w), self.form, self.syl, self.line
         out = []
         for _ in range(k):
@@ -342,6 +418,8 @@ class Space:
                         if (i < n and u + s <= form[ln] and nr <= self.max_runs
                             and self._fits(i, ln, u)
                             and self._closes(i, ln, u, s)) else 0)
+                if keep and w is not None:
+                    keep *= _keep_factor(w, i)
                 if keep and rng.random() < keep / (keep + skip):
                     cur.append(i)
                     u += s

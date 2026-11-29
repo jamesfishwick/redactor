@@ -39,9 +39,10 @@ Page: {url}
 
 {listing}
 
-Score every poem out of 5. One line for each, numbered as above, in the form
+Score every poem out of 5. One line for each: its number, a colon, the score, \
+then one sentence. Like this, for a poem numbered 7 scoring 4 out of 5:
 
-3: what it does, in one sentence
+7: 4 what it does, in one sentence
 
 Nothing else."""
 
@@ -82,7 +83,21 @@ def _why(err) -> str:
     return message or str(payload)[:300]
 
 
-_SCORED = re.compile(r"^\s*(\d+)\s*[:.)]\s*([0-5])\b[\s:.\-]*(.*)$")
+_SCORED = re.compile(r"^\s*(\d+)\s*[:.)]\s*([0-5])\b[\s:.\-/]*(.*)$")
+
+TOKENS_A_LINE = 20
+"""Output budget for one scored line, which is a number and a short sentence.
+
+The prompt asks for a line per poem now, so the budget has to follow the
+shortlist. A flat 300 was right for the single index this replaced and fits
+about fifteen scored lines, so a shortlist of sixty was cut off around a
+quarter of the way through and the poems past the cut could never win. Nothing
+said so, because a truncated reply parses as a complete one.
+"""
+
+
+def _budget(n: int) -> int:
+    return max(300, n * TOKENS_A_LINE)
 
 
 def _pick(text: str, pool, log=None):
@@ -106,12 +121,22 @@ def _pick(text: str, pool, log=None):
         n, score, note = int(m.group(1)) - 1, int(m.group(2)), m.group(3)
         if 0 <= n < len(pool):
             scored.append((score, n, note.strip()))
-    if scored:
+    if len(scored) >= max(1, len(pool) // 4):
         if log:
             best = max(s for s, _, _ in scored)
             log(f"scored {len(scored)} of {len(pool)}, best {best} of 5")
-        score, n, note = max(scored)
+        # Ties on the score break toward the earlier poem, which `_draw` sorted
+        # to be the better weighted one. Taking the plain tuple maximum broke
+        # them on the index instead, so a tie at the top returned the
+        # worst-weighted of the poems that tied, and on an integer scale across
+        # sixty poems a tie at the top is the normal case.
+        score, n, note = max(scored, key=lambda t: (t[0], -t[1]))
         return pool[n], note
+    if scored and log:
+        # Below the quarter mark something went wrong with the reply rather
+        # than with the poems, and treating one parsed line out of sixty as a
+        # verdict on all sixty is how a truncated answer passes for a judgement.
+        log(f"only {len(scored)} of {len(pool)} poems scored, so ignoring them")
 
     head, _, note = text.partition("\n")
     digits = "".join(ch for ch in head if ch.isdigit())
@@ -140,7 +165,7 @@ def by_gateway(candidates, words, url: str, connection: str | None = None,
     listing = "\n\n".join(f"{n + 1}.\n{c.render(words)}" for n, c in enumerate(pool))
     body = json.dumps({
         "model": model,
-        "max_tokens": 300,
+        "max_tokens": _budget(len(pool)),
         "messages": [{"role": "user",
                       "content": PROMPT.format(url=url, listing=listing)}],
     }).encode()
@@ -165,6 +190,13 @@ def by_gateway(candidates, words, url: str, connection: str | None = None,
         text = reply["choices"][0]["message"]["content"].strip()
     except (KeyError, IndexError, TypeError):
         return None
+
+    # A reply cut off at the token limit still parses, and the poems past the
+    # cut are simply absent from the scoring. Say so rather than ranking a
+    # fraction of the shortlist as though it were all of it.
+    if (reply.get("choices") or [{}])[0].get("finish_reason") == "length" and log:
+        log(f"the reply hit the {_budget(len(pool))} token limit, "
+            f"so the last poems went unscored")
 
     return _pick(text, pool, log)
 
