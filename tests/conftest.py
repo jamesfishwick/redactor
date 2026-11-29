@@ -76,8 +76,10 @@ def no_outbound_sockets(monkeypatch, request):
                 return original(self, address, *args, **kwargs)
             raise EscapedTheSuite(
                 f"{request.node.nodeid} tried to reach {address!r}. This "
-                f"suite runs with no network: stub the reader that went out, "
-                f"or mark the test `allow_network` and say why it has to."
+                f"suite runs with no network: stub the reader that went "
+                f"out, or mark the test `allow_network` and say why it has "
+                f"to. If this is nltk fetching a corpus for `prosodic`, run "
+                f"`just warm` once instead."
             )
 
         return connect

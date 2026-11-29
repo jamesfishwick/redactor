@@ -156,6 +156,8 @@ It commits to `main`, three commits a run: the render, the poem, and the gallery
 
 Python 3.11, plus `tesseract` and ImageMagick's `magick` for the rendered output, and a Chrome or Chromium binary for the screenshot. `--no-image` needs none of those.
 
+`just warm` once before the tests. Scansion goes through `prosodic`, which asks nltk for the `punkt` corpus the first time it parses a line, and nltk fetches it over the network. The suite runs with no network at all, so a corpus arriving mid-run fails instead of downloading.
+
 Part-of-speech pruning is optional. Install `spacy` and `en_core_web_sm` to enable it. Without them the contiguity limit carries the pruning on its own.
 
 ## What does not work

@@ -16,6 +16,14 @@ lint-fix:
 test:
     uv run pytest -q
 
+# `prosodic` asks nltk for `punkt` the first time a line is scanned, and nltk
+# fetches it over the network. Four tests reach that path, so on a cold cache
+# the suite downloads a corpus mid-run: the hermetic guard in
+# tests/conftest.py refuses that, which is how it was found. Fetched here
+# instead, once, before anything runs.
+warm:
+    uv run python -c "import nltk; [nltk.download(c, quiet=True) for c in ('punkt', 'punkt_tab')]"
+
 # The lockfile drifted behind pyproject once and nothing noticed until a
 # dependency was missing on a machine that installed from it.
 lock:
