@@ -201,6 +201,33 @@ class TestLadder:
         assert ladder.climb(words(["cat"]), max_runs=2) is None
 
 
+class TestDescribe:
+    """The sentence published beside a poem has to scope its own number.
+
+    A rhymed rung's pool is the count for the one rhyme class the climb
+    settled on, not for the form. On one page the classes tried sum to
+    9,447 couplets where the winning class holds 8,700, so "erasures of
+    this page satisfy it" read as a count of the form and was a count of
+    one rhyme.
+    """
+
+    def test_a_rhymed_rung_says_which_rhyme_its_count_is_for(self):
+        from redactor.ladder import Rung, describe
+
+        said = describe(Rung("couplet", True, 8700, []))
+        assert "8,700" in said
+        assert "on that rhyme" in said
+
+    def test_an_unrhymed_rung_claims_the_whole_form(self):
+        """The qualifier is wrong on a form with no scheme, where the count
+        really is every erasure fitting it."""
+        from redactor.ladder import Rung, describe
+
+        said = describe(Rung("tanka", False, 4825, []))
+        assert "4,825" in said
+        assert "on that rhyme" not in said
+
+
 class TestTypographicApostrophes:
     """A curly apostrophe must not make a contraction a word CMU never saw.
 

@@ -454,7 +454,15 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
 
 
 def describe(rung: Rung) -> str:
-    kind = "rhymed" if SCHEMES.get(rung.form) else (
-        "metrical" if rung.metered else "syllabic")
+    """One line naming the form and how much of the page it admits.
+
+    A rhymed rung's pool is the count for the one rhyme the climb settled
+    on, because that is the space it drew from. Summing the classes it
+    tried would be a larger and different number, so the sentence says
+    which rhyme rather than implying the figure covers the form.
+    """
+    rhymed = SCHEMES.get(rung.form)
+    kind = "rhymed" if rhymed else ("metrical" if rung.metered else "syllabic")
+    scope = "satisfy it on that rhyme" if rhymed else "satisfy it"
     return (f"{rung.form} ({kind}), {rung.pool:,} erasures of this page "
-            f"satisfy it")
+            f"{scope}")

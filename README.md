@@ -96,6 +96,8 @@ Measured on [https://theangrygm.com/ask-angry-journey-home/](https://theangrygm.
 | `lune`       | 100.00% | 3,522,550 | 5/3/5                       |
 | `haiku`      | 100.00% | 3,753,727 | 5/7/5                       |
 
+A rhymed row is a lower bound. Its figure sums the largest 25 rhyme classes on the page, and those do not cover it: function words are dropped, and so is any rhyme fewer than three distinct words share. Measured over 700 words of the copyright statute, all 243 rhyme parts sum to 1,432 couplets where the largest 25 give 1,084.
+
 Regenerate with `scripts/measure.py forms https://theangrygm.com/ask-angry-journey-home/`.
 
 <!-- /measured:forms -->
