@@ -59,9 +59,18 @@ EXTRACT = r"""() => {
                   'youtube.', 'youtu.be', 'linkedin.', 'whatsapp.', 'wa.me',
                   'threads.net', 'bsky.app', 'reddit.', 'pinterest.',
                   'snapchat.', 't.me/', 'mastodon', 'tumblr.'];
+  const BLOCK = 'p,li,figcaption,footer,div,h1,h2,h3,h4,h5,h6,section,article';
   const socialRow = (el) => {
-    const block = el.closest('p,li,figcaption,footer,div');
+    const block = el.closest(BLOCK);
     if (!block) return false;
+    // The row, not whatever encloses it. `closest` climbs until something
+    // matches, so a heading or a bare run of prose resolves to the wrapper
+    // div, and a wrapper on a news page holds the share row as well as the
+    // body. Judged that way a two-platform follow row took the whole
+    // article: measured on one wrapper, 23 of 23 words came back furniture,
+    // headline included. A block holding another block is that wrapper, and
+    // the links inside it belong to one of its children.
+    if (block.querySelector(BLOCK)) return false;
     const hit = new Set();
     for (const a of block.querySelectorAll('a[href]')) {
       const h = a.getAttribute('href').toLowerCase();

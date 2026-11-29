@@ -14,18 +14,24 @@ import pronouncing
 
 _WORD = re.compile(r"[^a-zA-Z']")
 
-# Typographic apostrophes, folded to the one CMU spells its entries with.
-# Stripping them instead made a contraction a word nobody has heard of:
-# `he's` is in CMU and `he{RSQUO}s` normalised to `hes`, which is not, so the
-# stress gate refused the line and the syllable count fell through to the
-# vowel-group estimate. `they're` is one syllable there and `they{RSQUO}re`
-# estimated two, which is a miscounted line rather than a slow one.
-_APOSTROPHE = str.maketrans({"\u2019": "'", "\u02bc": "'", "\uff07": "'",
-                             "\u2018": "'", "\u00b4": "'"})
+# A typographic apostrophe between two letters, folded to the one CMU spells
+# its entries with. Stripping it made a contraction a word nobody has heard
+# of: `he's` is in CMU and the curly form normalised to `hes`, which is not,
+# so the stress gate refused the line and the syllable count fell through to
+# the vowel-group estimate. `they're` is one syllable there and the curly
+# form estimated two, a miscounted line rather than a slow one.
+#
+# Between letters is the whole of it. Folding every quote mark ran the same
+# bug backwards: a quoted word kept the mark as a leading apostrophe, so
+# `idea` inside quotes normalised to `'idea'` and left CMU again, counting 2
+# syllables against 3 and returning no stress at all. An opening quote and an
+# acute accent can only ever do that, since neither is a word-internal
+# apostrophe in any English spelling.
+_INNER = re.compile(r"(?<=[A-Za-z])[\u2019\u02bc\uff07\u2018\u00b4](?=[A-Za-z])")
 
 
 def normalize(word: str) -> str:
-    return _WORD.sub("", word.translate(_APOSTROPHE)).lower()
+    return _WORD.sub("", _INNER.sub("'", word)).lower()
 
 
 # Initialisms an ordinary word is spelled the same as. CMU reads most

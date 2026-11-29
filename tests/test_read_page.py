@@ -322,6 +322,50 @@ class TestControlsAndSocialRows:
             assert got.get(word), f"{word!r} reached the pool"
         assert not got["steamed"], "the article prose was called furniture"
 
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_wrapper_holding_a_follow_row_keeps_its_article(self):
+        """`closest` climbs, so the question has to be asked of the row.
+
+        A heading has no `p` or `li` ancestor and bare prose has none either,
+        so both resolve to the wrapper div, and a wrapper on a news page
+        holds the share row as well as the body. Measured before this guard:
+        23 of 23 words came back furniture, headline included, which then
+        set `rescued=True` and put the consent list in front of the article.
+        """
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<div class='article-body'>"
+            "<h1>The harbour at midwinter</h1>"
+            "Daphne steamed the pudding every autumn without fail."
+            "<p>Follow us on "
+            "<a href='https://www.facebook.com/x'>Facebook</a> and "
+            "<a href='https://x.com/y'>X</a>.</p>"
+            "</div></article></body></html>")
+        for word in ("midwinter", "Daphne", "pudding"):
+            assert word in got, f"the fixture never produced {word!r}"
+            assert not got[word], f"{word!r} was called furniture"
+        # The row itself still goes, or the guard has simply switched it off.
+        assert got.get("Facebook"), "the follow row escaped"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_two_platforms_are_enough(self):
+        """The threshold was pinned from below only.
+
+        The other fixtures here carry one link and three, so raising the
+        count to three passes both and the two-platform row the comment
+        cites walks through. This is that row.
+        """
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<p>Follow us on "
+            "<a href='https://www.facebook.com/x'>Facebook</a> and "
+            "<a href='https://x.com/y'>X</a>.</p>"
+            "</article></body></html>")
+        assert "Follow" in got, "the fixture never produced the row"
+        assert got["Follow"], "a two-platform row escaped"
+        assert not got["pudding"], "the article prose was called furniture"
+
     @pytest.mark.allow_subprocess   # a real layout engine is the subject here
     def test_one_social_link_in_a_sentence_is_not_a_row(self):
         """A paragraph may name a website without being a share bar. The

@@ -298,6 +298,29 @@ class TestTypographicApostrophes:
         assert stress(curly) == stress(straight)
         assert rhyme_part(curly) == rhyme_part(straight)
 
+    @pytest.mark.parametrize("quoted,bare", [
+        ("\u2018idea\u2019", "idea"), ("\u2018quiet\u2019", "quiet"),
+        ("\u2018beautiful\u2019", "beautiful"), ("boats\u2019", "boats"),
+    ])
+    def test_a_quoted_word_keeps_its_cmu_entry(self, quoted, bare):
+        """Folding every quote mark ran the contraction fix backwards.
+
+        An opening quote became a leading apostrophe, so a quoted word left
+        CMU exactly as the curly contraction had: `idea` counted 2 syllables
+        against 3 and `stress()` returned None, which makes the word a free
+        wildcard at any metrical position while the table still counts the
+        poem. Neither an opening quote nor an acute accent is ever a
+        word-internal apostrophe, so folding between letters loses nothing.
+        """
+        from redactor.prosody import normalize, rhyme_part, stress, syllables
+
+        assert quoted != bare, "the fixture must actually carry a quote mark"
+        assert normalize(quoted) == bare
+        assert syllables(quoted) == syllables(bare)
+        assert stress(quoted) == stress(bare)
+        assert rhyme_part(quoted) == rhyme_part(bare)
+        assert stress(quoted) is not None, "CMU lost the word"
+
     def test_the_count_is_the_one_cmu_gives_not_the_estimate(self):
         """`they're` is the case where the fallback disagreed.
 
