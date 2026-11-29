@@ -58,20 +58,20 @@ EXTRACT = r"""() => {
     if (HEADING.has(parent.tagName)) section++;
     const style = getComputedStyle(parent);
     if (style.visibility === 'hidden' || style.display === 'none') continue;
-    const marked = document.querySelector('[data-redactor-article]');
-    const outside = marked && !parent.closest('[data-redactor-article]');
-    // Readability's own text, as an allowlist over whole text nodes. Matching
-    // it back token by token loses alignment on the first common word, which
-    // is why the article is located by node identity above. Asking whether a
-    // node's entire string occurs in that text is a different question and it
-    // holds: a share button is its own node reading "Share", and "Share" is
-    // absent from the article Readability parsed. On the page that produced
-    // the comment above this cut 571 words to 470, dropping the share row,
-    // the timestamps and the related-article headlines.
+    // The article's own text as an allowlist over whole text nodes, set from
+    // Python before this runs. Matching an extractor's output back token by
+    // token loses alignment on the first common word, but asking whether a
+    // whole node's string occurs in it is a different question and it holds:
+    // a share button is its own node reading "Share", and no extractor puts
+    // "Share" in the article. On one BBC page this takes 533 body words to
+    // 422, dropping the share row, the timestamps and the related headlines.
+    //
+    // Left unset where the extractor declined, so such a page falls back to
+    // the selector list rather than coming back empty.
     const read = window.__redactorRead;
     const nodeText = node.nodeValue.replace(/\s+/g, ' ').trim();
     const offArticle = read ? !read.includes(nodeText) : false;
-    const furniture = outside || offArticle || !!parent.closest(CHROME);
+    const furniture = offArticle || !!parent.closest(CHROME);
     const re = /\S+/g;
     let match;
     while ((match = re.exec(node.nodeValue))) {
@@ -157,6 +157,26 @@ def is_challenge(words) -> bool:
     return any(phrase in text for phrase in CHALLENGE)
 
 
+def _article_text(html: str) -> str:
+    """The page's content as an article extractor reports it, or "".
+
+    Runs in process, so it cannot fail the way a CDN script tag can. Precision
+    is favoured over recall because this is a filter: a word trafilatura drops
+    is a word the poem loses, and a word it keeps wrongly is furniture in the
+    gallery.
+    """
+    try:
+        import trafilatura
+    except ImportError:
+        return ""
+    try:
+        got = trafilatura.extract(html, include_comments=False,
+                                  include_tables=False, favor_precision=True)
+    except Exception:  # noqa: BLE001 - a page it cannot parse is not a crash
+        return ""
+    return " ".join((got or "").split())
+
+
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
          timeout: int = 45000, settle: int = 2500, section: str = "",
          body_only: bool = True, log=None, rng=None) -> Read | None:
@@ -196,11 +216,9 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             page = browser.new_page(viewport={"width": width, "height": height})
             page.goto(url, wait_until="domcontentloaded", timeout=timeout)
             page.wait_for_timeout(settle)
-            try:
-                page.add_script_tag(url=READABILITY_CDN)
-                page.evaluate(MARK_ARTICLE)
-            except Exception:  # noqa: BLE001 - any CDN failure reads on
-                pass             # a page that blocks the CDN still gets read
+            body = _article_text(page.content())
+            if body:
+                page.evaluate(SET_ARTICLE_TEXT, body)
             raw = page.evaluate(EXTRACT)
             title = page.title()
             kept = _choose(raw, body_only, section, rng)
@@ -236,62 +254,16 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
     return Read(words, str(png), title, sections) if words else None
 
 
-# Mozilla's Readability, the algorithm behind Firefox Reader Mode. Run in the
-# page rather than over fetched HTML, because the boxes have to come from the
-# same DOM the words do and an extractor working on a copy has no coordinates
-# to hand back.
-READABILITY_CDN = "https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js"
-
-# Readability parses a clone, so its result cannot be matched back by node.
-# Matching it back by text does not work either: a forward walk over tokens
-# loses alignment on the first common word and keeps a soup of "the" and "to".
+# Mozilla Readability used to run here, fetched from a CDN, to mark the
+# article element so EXTRACT could keep what was inside it. Two measurements
+# retired it. The box is a worse filter than the text: on an old table-built
+# page it enclosed two words of 362, and ANDing the two kept the two. And the
+# fetch sat inside a `try/except: pass`, so a slow one silently dropped the
+# filter and a share row reached a poem.
 #
-# So take the ends instead. Find the live elements holding the article's first
-# and last distinctive phrases, walk up to their common ancestor, and mark it.
-# The extractor then keeps what is inside, which is a question about node
-# identity rather than about text.
-MARK_ARTICLE = r"""() => {
-  if (typeof Readability === 'undefined') return false;
-  let parsed;
-  try {
-    parsed = new Readability(document.cloneNode(true), {charThreshold: 200}).parse();
-  } catch (e) { return false; }
-  if (!parsed || !parsed.textContent) return false;
+# `_article_text` replaced it. It runs in process, which is the whole point.
 
-  const text = parsed.textContent.replace(/\s+/g, ' ').trim();
-  if (text.length < 400) return false;
-  const words = text.split(' ');
-  const head = words.slice(0, 8).join(' ');
-  const tail = words.slice(-8).join(' ');
-
-  const find = (phrase) => {
-    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node, best = null;
-    const want = phrase.toLowerCase().slice(0, 60);
-    while ((node = walk.nextNode())) {
-      const t = node.nodeValue.replace(/\s+/g, ' ').trim().toLowerCase();
-      if (t.length > 8 && want.startsWith(t.slice(0, 30))) { best = node; break; }
-      if (t.includes(want.slice(0, 30))) { best = node; break; }
-    }
-    return best ? best.parentElement : null;
-  };
-
-  let a = find(head), b = find(tail);
-  if (!a && !b) return false;
-  let box = a || b;
-  if (a && b) {
-    box = a;
-    while (box && !box.contains(b)) box = box.parentElement;
-  }
-  // Never let it climb to the whole document, which would mark everything.
-  if (!box || box === document.body || box === document.documentElement) return false;
-  box.setAttribute('data-redactor-article', '1');
-  // Kept for EXTRACT, which uses it to drop furniture nested inside the box.
-  // Set only on success, so a page Readability cannot parse leaves it unset
-  // and the extraction falls back to the blocklist alone.
-  window.__redactorRead = text;
-  return true;
-}"""
+SET_ARTICLE_TEXT = "t => { window.__redactorRead = t; }"
 
 
 def _choose(raw, body_only: bool, section: str, rng=None):

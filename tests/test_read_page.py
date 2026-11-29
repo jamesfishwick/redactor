@@ -443,9 +443,9 @@ class TestFurnitureInsideTheArticle:
 
     A BBC article's share row sits inside the article element and matches none
     of the CHROME selectors, so `Share Save Add I don't know how long,` came
-    back as a tetrameter and was very nearly published. Readability had
-    already parsed the article and its text contains none of those three
-    words, so the fix is to use that text as an allowlist over whole nodes.
+    back as a tetrameter and was very nearly published. An article extractor
+    puts none of those three words in the article, so its text is the
+    allowlist over whole nodes.
     """
 
     def _run(self, html):
@@ -461,8 +461,6 @@ class TestFurnitureInsideTheArticle:
             try:
                 page = browser.new_page(viewport={"width": 1100, "height": 2000})
                 page.set_content(html)
-                page.add_script_tag(url=dom.READABILITY_CDN)
-                page.evaluate(dom.MARK_ARTICLE)
                 raw = page.evaluate(dom.EXTRACT)
             finally:
                 browser.close()
