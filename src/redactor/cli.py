@@ -52,8 +52,8 @@ def main(argv=None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     # One generator for every draw the derivation makes, so `--seed` reaches
     # all of them. It used to reach only the arbitrary pick and the brush
-    # texture, while the section and the candidate draw ran unseeded, and
-    # three runs of the documented deterministic invocation gave two poems.
+    # texture while the candidate draw ran unseeded, and three runs of the
+    # documented deterministic invocation gave two poems.
     rng = random.Random(args.seed)
     form = FORMS.get(args.form) if args.form != "auto" else None
 
@@ -64,7 +64,7 @@ def main(argv=None) -> int:
         # A low bar, unlike the agent's: this page was asked for by name, so
         # a thin one is the caller's business rather than a reason to refuse.
         got = dom.read_page(args.url, args.out / "page.png", least=20,
-                            log=lambda m: print(m, file=sys.stderr), rng=rng)
+                            log=lambda m: print(m, file=sys.stderr))
         if got is None:
             print("could not read that page, or it answered with a bot "
                   "challenge", file=sys.stderr)

@@ -250,52 +250,68 @@ class TestSpelledInitialisms:
         assert sum(syllables(w) for w in line) == 11
 
 
-class TestSectionIsDrawn:
-    """A long page offers many sections, and the maximum is not a choice."""
+class TestTheWholeArticleIsRead:
+    """The read returns the article, not a sample of it.
 
-    def _page(self):
-        # Three sections: one huge, two ordinary, plus one below the floor.
-        pool = []
-        for sec, n in ((0, 4000), (1, 300), (2, 300), (3, 10)):
-            pool += [{"t": f"w{sec}", "chrome": False, "sec": sec}
-                     for _ in range(n)]
-        return pool
+    A long page used to have one heading-delimited section drawn at random,
+    and the bar for that was 300 words. One 956-word Wikipedia page came
+    back as 186. The candidate space grows roughly exponentially in the
+    words available, so most of what the page could make never existed.
+    """
 
-    def test_the_longest_does_not_win_every_time(self):
-        import random
+    def _page(self, secs=6, each=400):
+        return [{"t": f"w{i}", "sec": i // each, "chrome": False,
+                 "x": 10, "y": 10 + i, "w": 9, "h": 9}
+                for i in range(secs * each)]
 
-        from redactor import dom
-        seen = set()
-        for seed in range(40):
-            got = dom._a_section(self._page(), random.Random(seed))
-            seen.add(got[0]["sec"])
-        assert len(seen) > 1, "every draw returned the same section"
+    def test_a_long_page_keeps_every_word(self):
+        pool = self._page()
+        assert len(pool) == 2400, "the fixture must be long enough to have been cut"
+        assert len(dom._choose(pool, True, "")) == 2400
 
-    def test_a_section_under_the_floor_is_never_drawn_alone(self):
-        import random
+    def test_furniture_is_still_dropped(self):
+        """Keeping the whole article is not keeping the whole page."""
+        pool = self._page(secs=1, each=400)
+        for w in pool[:50]:
+            w["chrome"] = True
+        assert len(dom._choose(pool, True, "")) == 350
+        assert len(dom._choose(pool, False, "")) == 400
 
-        from redactor import dom
-        for seed in range(40):
-            got = dom._a_section(self._page(), random.Random(seed))
-            assert got[0]["sec"] != 3
+    def test_a_named_section_still_wins(self):
+        pool = self._page(secs=2, each=400)
+        pool[700]["t"] = "Fairuse"
+        got = dom._choose(pool, True, "Fairuse")
+        assert got and got[0]["t"] == "Fairuse"
+        assert len(got) < 800, "a named section should not be the whole page"
 
-    def test_weight_is_capped_where_the_enumerator_stops(self):
-        # Without the cap a section far past the limit would take nearly
-        # every draw, and the words past it are truncated anyway.
-        import random
+    def test_the_read_is_the_same_twice(self):
+        """Nothing in it draws, so there is nothing left to seed."""
+        pool = self._page()
+        assert dom._choose(pool, True, "") == dom._choose(pool, True, "")
 
-        from redactor import dom
-        pool = [{"t": "a", "chrome": False, "sec": 0}
-                for _ in range(dom.SECTION_CAP * 50)]
-        pool += [{"t": "b", "chrome": False, "sec": 1} for _ in range(5000)]
-        drawn = {dom._a_section(pool, random.Random(s))[0]["sec"]
-                 for s in range(40)}
-        assert 1 in drawn
 
-    def test_a_short_page_is_left_whole(self):
-        from redactor import dom
-        pool = [{"t": "a", "chrome": False, "sec": 0} for _ in range(50)]
-        assert len(dom._a_section(pool)) == 50
+class TestTheCaptureCeiling:
+    """What the clip cuts must not stay in the word list.
+
+    The clip caps height, so on a very long page the bottom falls outside
+    the image. A word there still carries a box, so it would be kept,
+    erased around and rendered against pixels the file does not hold.
+    """
+
+    def test_words_below_the_clip_are_dropped(self):
+        kept = [{"t": "a", "x": 0, "y": 0, "w": 9, "h": 9},
+                {"t": "b", "x": 0, "y": dom.MAX_CAPTURE + 500, "w": 9, "h": 9}]
+        clip = dom._clip(kept, 1100)
+        assert clip["height"] == dom.MAX_CAPTURE, "the fixture must hit the cap"
+        got = [w["t"] for w in dom._within(kept, clip)]
+        assert got == ["a"]
+
+    def test_a_page_inside_the_ceiling_keeps_everything(self):
+        kept = [{"t": "a", "x": 0, "y": 0, "w": 9, "h": 9},
+                {"t": "b", "x": 0, "y": 4000, "w": 9, "h": 9}]
+        clip = dom._clip(kept, 1100)
+        assert clip["height"] < dom.MAX_CAPTURE
+        assert len(dom._within(kept, clip)) == 2
 
 
 class TestRealScansion:
@@ -612,41 +628,21 @@ class TestPageLinesAreGroupedByInk:
 
 
 class TestASeedReachesEveryDraw:
-    """`--seed` has to reach the section and the candidates, not just the brush.
+    """`--seed` has to reach the candidate draw, not just the brush.
 
-    README documented `--no-llm --seed 7` as deterministic while the section
-    the read picks and the candidates the climb draws both ran off an
-    unseeded `random.Random()`. Three runs of that exact command on a local
-    fixture gave two different poems.
+    README documented `--no-llm --seed 7` as deterministic while the
+    candidates the climb draws ran off an unseeded `random.Random()`, and
+    the section the read picked was drawn unseeded too. Three runs of that
+    exact command on a local fixture gave two different poems. The read no
+    longer draws at all, so the climb is the one left to seed.
     """
 
-    def test_read_page_hands_its_rng_to_the_read(self, monkeypatch, tmp_path):
-        seen = {}
-
-        def fake_read(url, png, **kw):
-            seen["rng"] = kw.get("rng")
-
-        monkeypatch.setattr(dom, "read", fake_read)
-        monkeypatch.setattr(source, "screenshot", lambda *a, **k: None)
-        monkeypatch.setattr(source, "page_html", lambda url: None)
-        monkeypatch.setattr(source, "from_image", lambda *a, **k: [])
-        mine = __import__("random").Random(7)
-        dom.read_page("u", tmp_path / "p.png", least=1, rng=mine)
-        assert seen["rng"] is mine, "read_page dropped the rng it was given"
-
-    def test_erase_page_seeds_the_read_and_the_climb_alike(self, monkeypatch,
-                                                           tmp_path):
-        """Both draws, from one generator.
-
-        Seeding one and not the other still gives a run nobody can repeat,
-        so the assertion is that each saw the same object.
-        """
+    def test_erase_page_seeds_the_climb(self, monkeypatch, tmp_path):
         from redactor import agent, ladder
 
         seen = {}
 
         def fake_read_page(url, png, **kw):
-            seen["read"] = kw.get("rng")
             return [Word("w", width=4)] * 3, tmp_path / "p.png"
 
         def fake_climb(words, **kw):
@@ -656,24 +652,16 @@ class TestASeedReachesEveryDraw:
         monkeypatch.setattr(ladder, "climb", fake_climb)
         mine = __import__("random").Random(7)
         agent.erase_page("u", out=tmp_path, rng=mine)
-        assert seen["read"] is mine, "the read drew its section unseeded"
         assert seen["climb"] is mine, "the climb drew its candidates unseeded"
 
-    def test_a_seeded_section_choice_repeats(self):
-        """The draw `read` makes before any of the rest of it.
+    def test_the_read_takes_no_generator(self):
+        """It made no random choice once sections went, so it should not
+        advertise one: a parameter that is accepted and ignored reads as
+        determinism a caller does not get."""
+        import inspect
 
-        Six sections of equal length, so the draw is wide open and a
-        repeated answer means the seed held rather than that one section
-        dominated the weights.
-        """
-        pool = [{"t": f"w{i}", "sec": i // 400} for i in range(2400)]
-
-        def drawn(seed):
-            return dom._a_section(pool, __import__("random").Random(seed))[0]["sec"]
-
-        assert [drawn(3) for _ in range(5)] == [drawn(3) for _ in range(5)]
-        # A pool that always answered the same way would make that vacuous.
-        assert len({drawn(s) for s in range(40)}) > 1
+        for fn in (dom.read, dom.read_page):
+            assert "rng" not in inspect.signature(fn).parameters, fn.__name__
 
 
 class TestDigitsNeverReachThePool:

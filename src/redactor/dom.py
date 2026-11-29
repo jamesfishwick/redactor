@@ -145,7 +145,12 @@ class Read:
     sections: list     # heading index per word, parallel to `words`
 
 
-MAX_CAPTURE = 30000   # ImageMagick refuses an image taller than 32,000px
+# A ceiling on render cost, not on what any tool will accept. ImageMagick's
+# own height limit is 36 petapixels and Chrome screenshots 40,000px without
+# complaint; the comment here used to say ImageMagick refused anything over
+# 32,000px, which is wrong. What a tall capture costs is time: one motion
+# blur runs 36s at 16,000px, 69s at 30,000 and 94s at 40,000.
+MAX_CAPTURE = 30000
 
 # A site that declines automated access still answers with a page, and that
 # page has words on it. One of them was published as an erasure of a Pulitzer
@@ -269,7 +274,7 @@ def _page_lines(boxes, gap_ratio: float = LINE_GAP) -> list[str]:
 
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
          timeout: int = 45000, settle: int = 2500, section: str = "",
-         body_only: bool = True, log=None, rng=None) -> Read | None:
+         body_only: bool = True, log=None) -> Read | None:
     """Screenshot the page and return its words with exact boxes.
 
     The screenshot is full-page so that every box the DOM reports falls inside
@@ -316,7 +321,7 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 raw = [dict(w, chrome=False) for w in raw]
                 if why and log:
                     log(why)
-            kept = _choose(raw, body_only, section, rng)
+            kept = _choose(raw, body_only, section)
             if log and kept and not section and len(kept) < len(raw):
                 # Which part of a long page was drawn, so a reader can ask
                 # for a different one by name instead of guessing why the
@@ -327,6 +332,10 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 browser.close()
                 return None
             clip = _clip(kept, width)
+            kept = _within(kept, clip)
+            if not kept:
+                browser.close()
+                return None
             page.screenshot(path=str(png), full_page=True, clip=clip)
         except Exception:  # noqa: BLE001 - a browser fails unpredictably
             browser.close()
@@ -365,8 +374,21 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
 SET_ARTICLE_TEXT = "t => { window.__redactorRead = t; }"
 
 
-def _choose(raw, body_only: bool, section: str, rng=None):
-    """The words to work with, decided before the browser closes."""
+def _choose(raw, body_only: bool, section: str):
+    """The words to work with, decided before the browser closes.
+
+    The whole article, less its furniture. A long page used to have one of
+    its heading-delimited sections drawn at random instead, and the bar for
+    that was 300 words, which is an article rather than a document: one
+    956-word Wikipedia page came back as 186 words, and the candidate space
+    is roughly exponential in the words available, so most of the poems the
+    page could make never existed.
+
+    Nothing is cut here now. `Space.MAX_WORDS` is the real ceiling and it
+    truncates in one documented place, which at 15,000 words costs 56
+    seconds and 86MB to build one form's table against a 90-second rung
+    budget. Ask for a part by name with `section` and that part is used.
+    """
     pool = [w for w in raw if not (body_only and w["chrome"])]
     if not pool:
         return []
@@ -374,7 +396,7 @@ def _choose(raw, body_only: bool, section: str, rng=None):
         named = _named_raw(pool, section)
         if named:
             return named
-    return _a_section(pool, rng)
+    return pool
 
 
 def _named_raw(pool, start: str):
@@ -401,46 +423,23 @@ def _named_raw(pool, start: str):
 
 # Where the enumerator stops reading. A section longer than this is rendered
 # and then truncated, so the words past it cost time and buy nothing.
-SECTION_CAP = 15000
-
-
-def _a_section(pool, rng=None, floor: int = 150):
-    """One section of a long page, drawn rather than maximised.
-
-    Taking the longest looks like a measurement and is a choice. Chapter 1 of
-    Title 17 holds 48 sections, 22 of them long enough to erase, and the
-    maximum returns the same 17,754 words of royalty provisions every time;
-    section 107, the one about fair use, is 184 words and never comes up.
-
-    Nothing here can tell which is worth erasing, so this stops implying it
-    can. A section is drawn with weight proportional to its length, because
-    more words do buy a wider choice of poem, and the weight is capped where
-    the enumerator stops reading so one enormous section cannot take every
-    run. Ask for a section by name and none of this applies.
-
-    This is the third place in this codebase where a cheap maximum stood in
-    for a sample: `all()` returned the front of an enumeration, and a rhymed
-    form took the first class that worked.
-    """
-    import random
-
-    if len(pool) < floor * 2:
-        return pool
-    runs: dict[int, list] = {}
-    for w in pool:
-        runs.setdefault(w.get("sec", 0), []).append(w)
-    eligible = [v for v in runs.values() if len(v) >= floor]
-    if not eligible:
-        return pool
-    weights = [min(len(v), SECTION_CAP) for v in eligible]
-    return (rng or random.Random()).choices(eligible, weights=weights)[0]
-
-
 def _clip(kept, width: int) -> dict:
     top = max(0, min(w["y"] for w in kept) - 60)
     bottom = max(w["y"] + w["h"] for w in kept) + 60
     return {"x": 0, "y": top, "width": width,
             "height": min(bottom - top, MAX_CAPTURE)}
+
+
+def _within(kept, clip) -> list:
+    """The words the capture actually holds.
+
+    A word outside the clip still has a box, and the box still points at
+    somewhere on the page, so it would be kept, erased around and rendered
+    against pixels the image does not contain. The clip is a ceiling on
+    height, so what it cuts is the bottom of a very long page.
+    """
+    floor_ = clip["y"] + clip["height"]
+    return [w for w in kept if w["y"] >= clip["y"] and w["y"] + w["h"] <= floor_]
 
 
 def named_section(read: Read, start: str, cap: int = 4000):
@@ -493,7 +492,7 @@ def largest_section(read: Read, floor: int = 150):
 
 
 def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
-              section: str = "", least: int = 120, log=None, rng=None):
+              section: str = "", least: int = 120, log=None):
     """Words for a page, from the DOM where it answers and OCR where it does not.
 
     The DOM is asked first and OCR is the fallback, not the other way round.
@@ -512,10 +511,9 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     the copy that lived in the CLI stayed on OCR through every improvement the
     DOM path gained and quietly read a different page from the agent.
 
-    `rng` picks the section, so a caller that wants the same poem twice has
-    to supply one. Without it the read drew its section from an unseeded
-    `random.Random()` and a seeded run still read a different part of the
-    page each time.
+    The read makes no random choice, so it needs no generator: it returns
+    the whole article every time. It drew one heading-delimited section at
+    random until the measurement showed what that cost.
     """
     from pathlib import Path
 
@@ -525,7 +523,7 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     # The section is chosen inside the read, not after it. The capture is
     # clipped to whatever was chosen, so asking afterwards would clip to the
     # wrong part of the page and then look for the section in it.
-    got = read(url, png, width=width, section=section, log=log, rng=rng)
+    got = read(url, png, width=width, section=section, log=log)
     if got is not None:
         shot, words = Path(got.png), got.words
         if section and len(words) < least and log:

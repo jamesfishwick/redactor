@@ -161,17 +161,16 @@ def erase_page(url: str, *, out: Path, runs: int = 2,
     `MIN_WORDS` is the bar here because this path publishes unattended, so a
     page too thin to give a wide choice is better skipped than erased.
 
-    Both draws this makes take `rng`: the section the read chooses, and the
-    candidates the climb samples. Leaving it None draws unseeded, which is
-    what the hourly run wants and also means that run's poem cannot be
-    derived again from its URL alone.
+    `rng` is the climb's, which is the only draw left here now that the read
+    returns the whole article rather than one section of it. Leaving it None
+    draws unseeded, which is what the hourly run wants and also means that
+    run's poem cannot be derived again from its URL alone.
     """
     from . import dom, ladder
 
     got = dom.read_page(url, out / "page.png", width=shot_size[0],
                         height=shot_size[1], section=section, least=MIN_WORDS,
-                        log=lambda m: print(f"  {m}", file=sys.stderr),
-                        rng=rng)
+                        log=lambda m: print(f"  {m}", file=sys.stderr))
     if got is None:
         return None
     words, shot = got
