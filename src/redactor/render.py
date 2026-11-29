@@ -4,18 +4,19 @@
 outright.
 
 `whiteout` imitates correction fluid on paper, after Mary Ruefle's *A Little
-White Shadow*: one stroke per erased word, in a tone mixed from the page's own
-background, ragged at its edges, thin enough in places that the covered type
-ghosts through. That ghosting is the look rather than a flaw in it, so the
+White Shadow*: a stroke along the line over the words the poem does not keep,
+in a tone mixed from the page's own background, ragged at its edges, thin
+enough in places that the covered type ghosts through. That ghosting is the look rather than a flaw in it, so the
 fluid is deliberately not fully opaque. GHOST_FLOOR bounds how far it thins.
 
-A stroke per word is the whole look, and it was not always done that way. The
-column used to be covered in one pass with the survivors composited back,
-which is cheaper and wrong: a single rectangle of fluid has no word shapes in
-it, so the page reads as a blank panel rather than as a page somebody went
-over. It also painted whatever shared the column, so figures and rules and
-interface came out white. Ruefle's page is dry paper carrying discrete marks,
-and the space between two covered words is paper.
+Marking the words rather than the column is the whole look, and it was not
+always done that way. The column used to be covered in one pass with the
+survivors composited back, which is cheaper and wrong: a single rectangle of
+fluid has no word shapes in it, so the page reads as a blank panel rather
+than as a page somebody went over. It also painted whatever shared the
+column, so figures and rules and interface came out white. Ruefle's page is
+dry paper carrying discrete marks, and what makes them read as marks is the
+paper between two covered lines and around every word the poem keeps.
 
 What that costs is anything the reader did not report a box for. Covering the
 column caught those by accident. The DOM reader gives a box for every word it
@@ -43,7 +44,11 @@ covering the column and started covering words, this had to rise: a wash over
 a whole block hid its text by sheer area, and a stroke the width of one word
 hides nothing it does not actually cover. At 0.90 the erased lines came back
 as legible grey type. At 0.96, against the blurred ground below, what shows
-is a smudge carrying a word's shape and none of its letters."""
+is a smudge carrying a word's shape and none of its letters.
+
+Nothing in the suite binds this number: the erased-word checks pass anywhere
+from roughly 0.4 upwards. It is a judgement made by looking, not a measured
+threshold, and it should be read as one."""
 
 MARGIN = 14
 """Paper included when sampling the background, so the sample is not starved
@@ -221,9 +226,14 @@ def covered(lines, ranges, limit: int, unit: float) -> tuple[int, int]:
     """Top and bottom of the only strip of page worth covering.
 
     `_frame` throws away everything outside the window, so brushing the rest
-    is work that never reaches the image. Measured on the Hacker News
-    guidelines, covering this band rather than the whole column took the
-    whiteout from 51.4 seconds to 21.7.
+    is work that never reaches the image. The saving is real and it is
+    large: measured on one band of 24 lines, with only the blank page below
+    it growing, a whiteout costs 3.8 seconds on a 600px page and 4.1 on a
+    6000px one. Sized to the capture instead of to the band those were 4.9
+    and 49.7, and `dom.py` caps a capture at 30,000px.
+
+    The band alone does not buy that. It says which words get a stroke, and
+    `_strokes` then sizes every raster to the strokes it drew.
 
     The band runs past the window's own crop by the fluid's pad and its tear,
     so the torn edge of the stroke falls outside the visible image instead of
@@ -242,15 +252,13 @@ def covered(lines, ranges, limit: int, unit: float) -> tuple[int, int]:
 
 
 def page_height(png: Path, magick: str = "magick") -> int:
-    # Judged by what it printed. A height that will not parse is reported as
-    # zero either way, so the exit code adds nothing.
-    out = subprocess.run([magick, "identify", "-format", "%h", str(png)],
-                         capture_output=True, text=True, errors="replace",
-                         check=False)
-    try:
-        return int((out.stdout or "").strip().splitlines()[0])
-    except (AttributeError, ValueError, IndexError):
-        return 0
+    """The capture's height. Raises when the file will not identify.
+
+    Zero was the old answer and it is not inert: `covered` reads it as a
+    page with no rows, drops every band, and the caller then writes the
+    original page out as the finished erasure.
+    """
+    return page_size(png, magick)[1]
 
 
 _HIST = re.compile(r"^\s*(\d+):\s*\((\d+),(\d+),(\d+)")
@@ -361,7 +369,7 @@ def _brush(size: tuple[int, int], passes: int, dest: Path, magick: str,
     return dest
 
 
-def _black(png: Path, words, keep, dest: Path, box, magick: str,
+def _black(png: Path, words, keep, dest: Path, magick: str,
            band: tuple[int, int] | None = None) -> Path:
     """An opaque bar over each run of erased words.
 
@@ -373,45 +381,64 @@ def _black(png: Path, words, keep, dest: Path, box, magick: str,
     """
     work = dest.parent
     w, h = page_size(png, magick)
-    mask = _strokes(words, keep, (w, h), text_unit(words),
-                    work / "_strokes.png", magick, None, band, ragged=False)
-    if mask is None:
+    drawn = _strokes(words, keep, (w, h), text_unit(words),
+                     work / "_strokes.png", magick, None, band, ragged=False)
+    if drawn is None:
         shutil.copyfile(png, dest)
         return dest
+    mask, (bx, by, bw, bh) = drawn
 
     bar = work / "_bar.png"
-    _run([magick, "-size", f"{w}x{h}", "xc:black", str(mask),
+    _run([magick, "-size", f"{bw}x{bh}", "xc:black", str(mask),
           "-alpha", "off", "-compose", "CopyOpacity", "-composite", str(bar)])
-    _run([magick, str(png), str(bar), "-compose", "Over", "-composite",
-          str(dest)])
+    _run([magick, str(png), str(bar), "-geometry", f"+{bx}+{by}",
+          "-compose", "Over", "-composite", str(dest)])
     _cleanup(work)
     bar.unlink(missing_ok=True)
     return dest
 
 
 def page_size(png: Path, magick: str = "magick") -> tuple[int, int]:
-    """Width and height, or (0, 0) when the file will not identify."""
+    """Width and height. Raises when the file will not identify.
+
+    It used to answer (0, 0), which reads downstream as a page with
+    nothing on it: `_strokes` found no words inside a zero-high band,
+    returned no mask, and the caller copied the original page out as the
+    finished erasure. Measured byte-identical to the input, in both
+    styles, exit status zero, nothing logged. A tool that could not read
+    the page has to say so.
+    """
     out = subprocess.run([magick, "identify", "-format", "%w %h", str(png)],
                          capture_output=True, text=True, errors="replace",
                          check=False)
     try:
         w, h = (out.stdout or "").strip().splitlines()[0].split()
-        return int(w), int(h)
-    except (AttributeError, ValueError, IndexError):
-        return 0, 0
+        size = int(w), int(h)
+    except (AttributeError, ValueError, IndexError) as broken:
+        raise RuntimeError(
+            f"could not measure {png}: {(out.stderr or '').strip()!r}"
+        ) from broken
+    if size[0] <= 0 or size[1] <= 0:
+        raise RuntimeError(f"{png} identifies as {size[0]}x{size[1]}")
+    return size
 
 
 def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
              dest: Path, magick: str, seed: int | None,
              band: tuple[int, int] | None = None,
-             ragged: bool = True) -> Path | None:
+             ragged: bool = True
+             ) -> tuple[Path, tuple[int, int, int, int]] | None:
     """One stroke per run of erased words, as an alpha mask.
 
-    Grouped by run rather than by word because that is what the brush does.
-    It is dragged along the line and lifted where a word is being kept, so a
-    phrase of four covered words takes one stroke and the kept word after it
-    takes none. Per word the page reads as a dashed rule. Over the column it
-    reads as a panel, which is what this replaced.
+    Grouped by run rather than by word, which is bookkeeping and not a
+    look: the pad is about a third of the type's height on each side and a
+    word space is smaller than that, so per-word marks merge into the same
+    stroke anyway. Measured, the two are indistinguishable at real
+    spacing, and a test asserting otherwise passed against both. What the
+    grouping buys is fewer rectangles to draw.
+
+    Where the mark stops is visible, and that is at a kept word. Over the
+    whole column the page reads as a panel, which is what this replaced.
 
     Nothing outside a word's own box is painted. That is what keeps a figure,
     a rule or a line of interface on the page: the fluid has no reason to be
@@ -420,87 +447,168 @@ def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
     """
     w, h = size
     kept = set(keep)
+    if w <= 0 or h <= 0:
+        raise RuntimeError(f"cannot draw strokes on a {w}x{h} page")
     erased = [i for i, word in enumerate(words)
               if i not in kept and word.placed
               and (band is None or band[0] <= word.top <= band[1])]
     runs = _runs(erased, words)
-    if not runs or w <= 0 or h <= 0:
+    if not runs:
         return None
 
     # How far apart the lines sit, so a stroke can be told how much room it
-    # has above and below. Without this the overshoot is a fixed share of the
-    # type's height and closes the leading on a tightly set page, which welds
-    # the strokes into the slab this exists to avoid.
-    tops = sorted({x.top for x in words if x.placed})
-    gaps = [b - a for a, b in itertools.pairwise(tops) if b > a]
+    # has above and below. Taken from `_bands`, which groups rows within its
+    # own slack, and not from the raw tops: words on one line rarely agree
+    # on a top to the pixel, so a page where one word per line sits a pixel
+    # low gives a median raw gap of 1 and every stroke is then sized for a
+    # page with no leading at all.
+    placed_now = [x for x in words if x.placed]
+    tops = sorted({x.top for x in placed_now})
+    tall = (sorted(x.height for x in placed_now)[len(placed_now) // 2]
+            if placed_now else 0)
+    # Gaps shorter than half a word are two words of one line disagreeing
+    # about their top, not two lines. Counting them collapses the median to
+    # 1 on any page where one word per line sits a pixel low, and every
+    # stroke is then sized for a page with no leading at all. `_bands` is
+    # no help here: its own slack merges the whole page into one band once
+    # a jittered bottom reaches the next line's top.
+    gaps = [b - a for a, b in itertools.pairwise(tops) if b - a > tall // 2]
     pitch = sorted(gaps)[len(gaps) // 2] if gaps else 0
 
+    # Needed inside the loop, because the pad has to clear it.
+    drift = max(3, round(unit * 3.0))
     rng = random.Random(seed)
-    marks = []
+    boxes: list[tuple[int, int, int, int]] = []
     for span in runs:
         on = [words[i] for i in span]
         high = max(x.height for x in on)
         # Wider than the type and overshooting its ends, the way a brush
         # stroke does. Never into the next line, though: the paper between
         # two lines is the whole reason they read as two strokes.
-        room = max(1, (pitch - high) // 4) if pitch > high else 1
-        over = max(1, min(round(high * 0.12), room))
+        # Sized from the pitch, not from the box. A box means different
+        # things to the two readers: the DOM reports the inline line box
+        # from `getBoundingClientRect`, about 1.15em, so it already holds
+        # most of the leading, while OCR reports the glyphs. Overshooting a
+        # line box by a share of its own height leaves nothing between two
+        # lines. Measured with that rule: at a leading of three pixels or
+        # less, ten covered lines drew as one stroke, which is the slab
+        # this file exists to stop. Anything set tighter than a line height
+        # of about 1.45 is in that range, so most headings, navs, lists and
+        # table rows were welding.
+        #
+        # Taking the gap first and fitting the stroke into what is left
+        # holds at every ratio. On a tight page the stroke insets into the
+        # line box instead of overshooting it, which still covers the type,
+        # because the part it gives up is the half-leading.
+        want = round(high * 0.12)
+        if pitch > 0:
+            gap = max(2, round(pitch * 0.18))
+            tall = min(high + 2 * want, max(4, pitch - gap))
+        else:
+            tall = high + 2 * want
         reach = max(2, round(high * 0.35))
         # Jitter runs along the stroke and not across it. Varying the top and
         # bottom edges by even a pixel each closes a tight leading now and
         # then, and one welded pair of lines reads as the slab.
         # A bar is ruled and a brush stroke is not, so only one of the two
         # gets ends that differ from each other.
-        back = rng.randint(0, reach) if ragged else reach // 2
-        ahead = rng.randint(0, reach) if ragged else reach // 2
+        # Floored at the drift, because Displace runs after this and can
+        # pull an end inwards by that much. A pad of zero then left the
+        # first letter of an erased word standing clear of the fluid.
+        floor = drift if ragged else 0
+        back = floor + rng.randint(0, reach) if ragged else reach // 2
+        ahead = floor + rng.randint(0, reach) if ragged else reach // 2
         x0 = min(x.left for x in on) - back
         x1 = max(x.left + x.width for x in on) + ahead
-        y0 = min(x.top for x in on) - over
-        y1 = max(x.top + x.height for x in on) + over
-        marks.append(f"rectangle {x0},{y0} {x1},{y1}")
+        middle = (min(x.top for x in on)
+                  + max(x.top + x.height for x in on)) / 2
+        y0 = round(middle - tall / 2)
+        y1 = y0 + tall - 1
+        boxes.append((x0, y0, x1, y1))
+
+    # Everything after this is sized to the strokes rather than to the
+    # capture. The brush field and the ghost blur are the expensive passes,
+    # and at full page they cost about ten seconds a megapixel: measured on
+    # one band of 24 lines, 4.9s on a 600px page and 49.7s on a 6000px one,
+    # for identical output. A capture can be 30,000px tall.
+    pad = drift + 2
+    bx0 = max(0, min(r[0] for r in boxes) - pad)
+    by0 = max(0, min(r[1] for r in boxes) - pad)
+    bx1 = min(w - 1, max(r[2] for r in boxes) + pad)
+    by1 = min(h - 1, max(r[3] for r in boxes) + pad)
+    bw, bh = bx1 - bx0 + 1, by1 - by0 + 1
+    if bw <= 0 or bh <= 0:
+        return None
+    marks = [f"rectangle {x0 - bx0},{y0 - by0} {x1 - bx0},{y1 - by0}"
+             for x0, y0, x1, y1 in boxes]
 
     # Drawn in batches. A page can carry thousands of words, and one -draw
     # argument holding all of them runs past the command-line limit.
     flat = dest.with_name("_flat.png")
-    _run([magick, "-size", f"{w}x{h}", "xc:black", str(flat)])
+    _run([magick, "-size", f"{bw}x{bh}", "xc:black", str(flat)])
     for at in range(0, len(marks), 400):
         _run([magick, str(flat), "-fill", "white",
               "-draw", " ".join(marks[at:at + 400]), str(flat)])
 
     if not ragged:
         flat.replace(dest)
-        return dest
+        _spare(dest, words, keep, magick, (bx0, by0))
+        return dest, (bx0, by0, bw, bh)
 
     # The ends and edges wander. Blurred at the scale of a line rather than
     # of the page, so a stroke frays without reaching its neighbour.
     noise = dest.with_name("_strokenoise.png")
-    _run([magick, "-size", f"{w}x{h}", *_seed(seed, 977), "xc:gray(50%)",
+    _run([magick, "-size", f"{bw}x{bh}", *_seed(seed, 977), "xc:gray(50%)",
           "+noise", "Random", "-channel", "R", "-separate", "+channel",
           "-blur", f"0x{max(1.0, unit * 1.1):.1f}", "-auto-level", str(noise)])
     # Ends wander by a few pixels. In the book the stroke stops where the
     # brush lifted, which is never a straight edge.
-    drift = max(3, round(unit * 3.0))
     # Sideways far more than up and down, for the same reason: the ends of a
     # stroke are free to wander and its long edges are not.
     _run([magick, str(flat), str(noise), "-compose", "Displace",
           "-define", f"compose:args={drift}x1",
           "-composite", "-alpha", "off", "-colorspace", "Gray", str(dest)])
+    _spare(dest, words, keep, magick, (bx0, by0))
     for leftover in (flat, noise):
         leftover.unlink(missing_ok=True)
-    return dest
+    return dest, (bx0, by0, bw, bh)
+
+
+def _spare(mask: Path, words, keep: list[int], magick: str,
+           origin: tuple[int, int] = (0, 0)) -> None:
+    """Cut every kept word back out of the mask, after the displacement.
+
+    Clamping the overshoot against the neighbour is the obvious fix, and it
+    is the one that keeps losing: the stroke is drawn and then displaced by
+    up to `drift` more, so any margin has to stay ahead of a jitter applied
+    afterwards. Measured without this, at a one-pixel word gap, a kept word
+    came back as `orush` with the stem of its `b` taken by the stroke on
+    the word before it, and 36 of 42 kept words lost ink.
+
+    Removing the boxes from the finished mask makes that impossible rather
+    than unlikely. The fluid has no alpha over a kept word, whatever the
+    brush did on its way past.
+    """
+    ox, oy = origin
+    marks = [f"rectangle {w.left - ox},{w.top - oy} "
+             f"{w.left + w.width - 1 - ox},{w.top + w.height - 1 - oy}"
+             for w in (words[i] for i in keep if i < len(words)) if w.placed]
+    for at in range(0, len(marks), 400):
+        _run([magick, str(mask), "-fill", "black",
+              "-draw", " ".join(marks[at:at + 400]), str(mask)])
 
 
 def _whiteout(png: Path, words, keep, dest: Path, box, magick: str,
               seed: int | None, color: str | None,
-              limit: int = 0, band: tuple[int, int] | None = None) -> Path:
+              band: tuple[int, int] | None = None) -> Path:
     work = dest.parent
     fluid = color or fluid_color(page_background(png, box, magick))
     unit = text_unit(words)
     w, h = page_size(png, magick)
 
-    mask = _strokes(words, keep, (w, h), unit, work / "_strokes.png",
-                    magick, seed, band)
-    if mask is None:
+    drawn = _strokes(words, keep, (w, h), unit, work / "_strokes.png",
+                     magick, seed, band)
+    if drawn is None:
         # Nothing to cover. Copying rather than rendering keeps a page whose
         # poem is the whole page from going through the brushwork for no
         # marks at all.
@@ -510,9 +618,10 @@ def _whiteout(png: Path, words, keep, dest: Path, box, magick: str,
     # Streaks along the line of type. Counted over the lines on the page, so
     # the grain stays the size of a brush mark rather than scaling with how
     # much of the page is being covered.
+    mask, (bx, by, bw, bh) = drawn
     placed = [x for x in words if x.placed]
     passes = max(2, len({x.line for x in placed}))
-    streaks = _brush((w, h), passes, work / "_brush.png", magick, seed, unit)
+    streaks = _brush((bw, bh), passes, work / "_brush.png", magick, seed, unit)
 
     # Thin places live inside the strokes, so the streak field is multiplied
     # into the mask rather than laid over the whole page. Outside a stroke
@@ -528,7 +637,7 @@ def _whiteout(png: Path, words, keep, dest: Path, box, magick: str,
     # The overlay is centred on mid grey, so it lightens and darkens the
     # fluid by a few values either way and leaves its color alone.
     layer = work / "_fluid.png"
-    _run([magick, "-size", f"{w}x{h}", f"xc:{fluid}",
+    _run([magick, "-size", f"{bw}x{bh}", f"xc:{fluid}",
           "(", str(streaks), "+level", "18%,82%", ")",
           "-compose", "Overlay", "-composite",
           str(alpha), "-alpha", "off", "-compose", "CopyOpacity", "-composite",
@@ -539,13 +648,16 @@ def _whiteout(png: Path, words, keep, dest: Path, box, magick: str,
     # word's shape and not its letters. Masked to the strokes so that kept
     # words, and everything that is not type, stay exactly as they were.
     ghost = work / "_ghost.png"
-    _run([magick, str(png), "-blur", f"0x{3.5 * unit:.1f}",
+    _run([magick, str(png), "-crop", f"{bw}x{bh}+{bx}+{by}", "+repage",
+          "-blur", f"0x{3.5 * unit:.1f}",
           str(mask), "-alpha", "off", "-compose", "CopyOpacity", "-composite",
           str(ghost)])
 
     _run([magick, str(png),
-          str(ghost), "-compose", "Over", "-composite",
-          str(layer), "-compose", "Over", "-composite", str(dest)])
+          str(ghost), "-geometry", f"+{bx}+{by}", "-compose", "Over",
+          "-composite",
+          str(layer), "-geometry", f"+{bx}+{by}", "-compose", "Over",
+          "-composite", str(dest)])
     _cleanup(work)
     return dest
 
@@ -561,7 +673,7 @@ def _cleanup(work: Path) -> None:
 
 
 def erase(png: Path, words, keep: list[int], dest: Path,
-          pad: int = 3, magick: str = "magick", style: str = "whiteout",
+          magick: str = "magick", style: str = "whiteout",
           seed: int | None = None, color: str | None = None) -> Path:
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}; expected one of {STYLES}")
@@ -572,9 +684,9 @@ def erase(png: Path, words, keep: list[int], dest: Path,
     band = covered(_bands(words), ranges, limit, unit)
     if style == "whiteout":
         out = _whiteout(png, words, keep, dest, box, magick, seed, color,
-                        limit, band)
+                        band)
     else:
-        out = _black(png, words, keep, dest, box, magick, band)
+        out = _black(png, words, keep, dest, magick, band)
     return _frame(out, words, keep, box, magick, ranges)
 
 

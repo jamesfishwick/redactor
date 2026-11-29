@@ -126,7 +126,7 @@ Hacker News reads `(250,250,240)`, so the fluid lands at white and the kept word
 
 The fluid is never darker than the paper. Fluid sits on top of a page and catches more light than the page does, so mixing it darker reverses what the eye reads: the covered column turns into a wash, the paper around each surviving word turns into the brightest thing on the page, and the erasure looks applied to the words that were kept. Paper already at white gets fluid at white, and the stroke reads by its edges and its texture instead. A page can look blank where its words came out. It cannot look painted over the words that stayed.
 
-Neither style draws only over the words that were erased. The whole text column is covered first and the surviving words are composited back, because anything OCR failed to read would otherwise stay on the page. The whiteout is not fully opaque, so what ghosts through is bounded two ways: the column is blurred before it is covered, and the fluid never thins past `GHOST_FLOOR`. What shows is a word's shape and none of its letters.
+The whiteout is not fully opaque, so what ghosts through is bounded two ways: what sits under a mark is blurred before the fluid goes on, and the fluid never thins past `GHOST_FLOOR`. That blur is masked to the strokes, so a kept word and anything that is not type come through untouched. What shows is a word's shape and none of its letters.
 
 Coverage takes in every line whatever the poem keeps. Narrowing it to the lines the poem survives on is the cheap way to avoid rendering a lot of empty page, and it stops being an erasure: measured on an essay page, a one-line poem covered that way handed 255 of the page's 292 words back to OCR.
 
