@@ -237,7 +237,7 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 "`playwright install chromium`.")
         return None
 
-    from .source import Word
+    from .source import Word, normalize_ok
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--no-sandbox"])
@@ -274,6 +274,12 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
 
     words, sections = [], []
     for w in kept:
+        # The same gate the OCR path applies when it builds words. Only that
+        # path had it, so punctuation and bare numerals reached the pool
+        # through the browser and nowhere else: 28 of 186 words on one
+        # Wikipedia read, 97 of 362 on a gallery index.
+        if not normalize_ok(w["t"]):
+            continue
         words.append(Word(
             text=w["t"],
             # Boxes are reported against the page, the capture starts at the

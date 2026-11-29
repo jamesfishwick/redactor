@@ -438,6 +438,66 @@ class TestGalleryHeaderIsNotDuplicated:
         assert out.count("# Gallery") == 1
 
 
+class TestDigitsNeverReachThePool:
+    """A token holding a digit is not countable, so it is not poem material.
+
+    `prosody` strips all but letters before the CMU lookup, so a digit is
+    worth nothing: "2026" counted zero and "52-year-old" counted two. A
+    published tanka's second line read "grandmother's 52-year-old Christmas"
+    at a counted seven against a spoken eleven.
+    """
+
+    def test_normalize_ok_refuses_a_token_holding_a_digit(self):
+        from redactor.source import normalize_ok
+
+        assert normalize_ok("Christmas")
+        assert not normalize_ok("2026")          # counted 0
+        assert not normalize_ok("52-year-old")   # counted 2, spoken 5
+        assert not normalize_ok("COVID-19")      # counted 2, spoken 4
+
+    def test_every_token_the_gate_admits_is_worth_a_syllable(self):
+        """The gate and the counter have to agree about what is countable.
+
+        Asserting the refusals alone would pass on a gate that refused
+        everything, so this pins the other direction: nothing the gate lets
+        through counts zero.
+        """
+        from redactor.prosody import syllables
+        from redactor.source import normalize_ok
+
+        for token in ["Christmas", "2026", "52-year-old", "COVID-19", "3D",
+                      "[", "2", "]", "(1888", "1949)", "ago", "I", "'s"]:
+            if normalize_ok(token):
+                assert syllables(token) > 0, f"{token!r} admitted, worth 0"
+
+    def test_the_browser_read_applies_the_gate_too(self, tmp_path):
+        """Only the OCR path applied it, so the browser was the way in.
+
+        Measured on four cached pages before this: 28 of 186 words on a
+        Wikipedia read were reference markers like `[ 2 ]`, and 97 of 362 on
+        a gallery index were dates. Every one of them failed `normalize_ok`
+        already; nothing asked it.
+        """
+        import pytest
+        pytest.importorskip("playwright")
+
+        from redactor import dom
+
+        prose = ("Daphne Townsend would make her Christmas pudding every "
+                 "autumn in 1965 and hang it in the pantry until the "
+                 "following winter, when the 52-year-old recipe came out "
+                 "again for another season of visitors.")
+        page = tmp_path / "p.html"
+        page.write_text(f"<!doctype html><html><body><article><p>{prose}</p>"
+                        f"</article></body></html>")
+        got = dom.read(f"file://{page}", tmp_path / "p.png", body_only=False)
+        assert got is not None, "the fixture page did not read at all"
+        texts = [w.text for w in got.words]
+        assert "Christmas" in texts, f"the prose did not survive: {texts}"
+        assert "1965" not in texts
+        assert "52-year-old" not in texts
+
+
 class TestFurnitureInsideTheArticle:
     """The blocklist only catches furniture somebody already met.
 

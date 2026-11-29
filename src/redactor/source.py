@@ -49,7 +49,24 @@ def from_html(url: str, timeout: int = 30) -> list[Word]:
 
 
 def normalize_ok(token: str) -> bool:
-    return bool(re.search(r"[A-Za-z]", token))
+    """May this token be part of a poem?
+
+    A letter is required because the form is counted from letters, and a
+    digit disqualifies for the same reason. `prosody` strips everything but
+    letters before the CMU lookup, so a digit is silently worth nothing:
+    "2026" counted zero syllables and "52-year-old" counted two, and a
+    published tanka's second line read "grandmother's 52-year-old Christmas"
+    at a counted seven against a spoken eleven. A token worth zero can also
+    be inserted anywhere in a line at no cost to the count, so the draw has
+    an active reason to prefer one.
+
+    Spelling the digits out would need a pronunciation convention the page
+    cannot supply, since "2026" is read both "twenty twenty-six" and "two
+    thousand twenty-six". Refusing the token keeps the count honest. It is
+    cheap: across four pages and 5,481 words, 10 tokens carry both a letter
+    and a digit, all of them statute citations and image codes.
+    """
+    return bool(re.search(r"[A-Za-z]", token)) and not re.search(r"[0-9]", token)
 
 
 def screenshot(url: str, png: Path, width: int = 1000, height: int = 1500,
