@@ -701,10 +701,12 @@ class TestWeightedDraw:
     def test_a_word_the_page_repeats_weighs_less(self):
         from redactor import weigh
         from redactor.source import Word
-        # A stopword on the page, because without one the repeated content
-        # word is itself the most frequent token and takes the full floor
-        # whichever normaliser is in use. This test could not fail for its
-        # stated reason until the page had `the` on it.
+        # A stopword on the page. `whale` takes the full floor either way under
+        # the content normaliser, since it is the most repeated content word in
+        # both pages, so the stopword is not what makes the margin. What it
+        # does is make the test discriminate: restoring the all-token
+        # denominator pushes `whale` to 0.8684 and fails the assertion below,
+        # and without a stopword on the page both normalisers agree.
         page = ["the"] * 20 + ["whale"] * 6 + ["harpoon"]
         got = weigh.weights([Word(t) for t in page])
         whale, harpoon = got[20], got[-1]
@@ -1415,8 +1417,12 @@ class TestWeightedDrawIsProportional:
     def test_poems_of_equal_weight_are_drawn_equally_often(self):
         """The within-group check, which is what a total does not show.
 
-        With the factor dropped, poems the weights call equally likely came
-        back at rates 29 times apart.
+        Measured at this test's own seed and group selection: with the descent
+        multiply deleted the 80 peers of the largest usable group come back at
+        rates spanning 2 to 926, a spread of 463. With it they land inside 1.5.
+        An earlier version of this docstring carried a 29 from a different
+        group selection, which no longer existed by the time the figure was
+        written down.
         """
         import random
         from collections import Counter
@@ -1625,8 +1631,8 @@ class TestShortlistOrdering:
 
         An arithmetic mean orders differently: these two poems swap places
         between the two means, and the sampler prefers the one the product
-        prefers. On one page's 918 poems the orders disagreed on 37,596 of
-        420,903 pairs.
+        prefers. `test_the_pair_counts_in_this_docstring_reproduce` measures how
+        far apart the two orders run on a real space.
         """
         from redactor import ladder
         from redactor.candidates import Candidate
@@ -1740,8 +1746,10 @@ class TestDrawUnderPressure:
 
     def test_one_batch_of_repeats_does_not_end_a_weighted_draw(self):
         """A weighted sampler shows its favourites first, so early batches
-        repeat while plenty is still unseen: one 918-poem rung stopped at 286
-        distinct where a uniform draw reached 897."""
+        repeat while plenty is still unseen. On the 1,521-poem lune space of the
+        Moby fixture one empty batch stops the draw at 385 to 469 distinct
+        poems, three stops it at 606 to 675, and a uniform draw reaches 1,485
+        to 1,505."""
         from redactor import ladder
         from redactor.candidates import Candidate
 
@@ -2095,3 +2103,93 @@ class TestTheMetreGatesReject:
             ladder.scans, ladder.violations = ladder_scans, ladder_viol
         assert len(strict) == 1
         assert len(loose) == 2, "the threshold made no difference"
+
+
+class TestDocstringFiguresReproduce:
+    """Every pair count `_mean_weight`'s docstring quotes, computed here.
+
+    Four figures on this branch could not be rechecked by a reader, because the
+    text named a count without naming the fixture, the form, the run cap or the
+    tie convention. Two of them were measured correctly and still read as
+    unfalsifiable. A figure that lives in an assertion cannot drift from the
+    code that produced it, which is the only version of this that holds.
+    """
+
+    def _ordered(self):
+        """Every lune erasure of the Moby fixture, with its three scores."""
+        import math
+
+        from redactor import weigh
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        words = [Word(t) for t in MOBY]
+        w = weigh.weights(words)
+        out = []
+        for c in Enumerator(words, FORMS["lune"], max_runs=2).all():
+            idx = [i for line in c.lines for i in line]
+            out.append((
+                len(idx),
+                math.prod(w[i] for i in idx),
+                sum(w[i] for i in idx) / len(idx),
+                math.exp(sum(math.log(w[i]) for i in idx) / len(idx)),
+            ))
+        return out
+
+    @staticmethod
+    def _disagreements(pairs):
+        """The convention, in code so it cannot be left unstated.
+
+        A pair counts only where the two products differ strictly, since
+        nothing can disagree about equal things. A disagreement is any pair the
+        candidate score fails to order the same strict way, which counts a tie
+        in the candidate score against it. Other conventions move the
+        arithmetic figure between 3,022 and 3,574.
+        """
+        total = arith = geo = 0
+        for (_, p1, a1, g1), (_, p2, a2, g2) in pairs:
+            if p1 == p2:
+                continue
+            total += 1
+            arith += (a1 > a2) != (p1 > p2)
+            geo += (g1 > g2) != (p1 > p2)
+        return total, arith, geo
+
+    def test_the_pair_counts_in_this_docstring_reproduce(self):
+        import collections
+        import itertools
+
+        rows = self._ordered()
+        assert len(rows) == 1521
+
+        by_length = collections.defaultdict(list)
+        for r in rows:
+            by_length[r[0]].append(r)
+        assert sorted(by_length) == [6, 7, 8, 9, 10, 11, 12]
+        within = itertools.chain.from_iterable(
+            itertools.combinations(v, 2) for v in by_length.values())
+        total, arith, geo = self._disagreements(within)
+        assert (total, geo, arith) == (231252, 0, 3216), (total, geo, arith)
+
+        total, arith, geo = self._disagreements(itertools.combinations(rows, 2))
+        assert total == 1079523, total
+        assert round(100 * geo / total, 2) == 7.09, 100 * geo / total
+        assert round(100 * arith / total, 2) == 8.83, 100 * arith / total
+
+
+class TestLengthCheckSurvivesTheCap:
+    def test_a_mismatch_is_caught_on_a_page_over_the_cap(self):
+        """The check ran after `MAX_WORDS` trimmed both lists, and two
+        already-truncated lists are the same length whatever the caller passed.
+        At 16,000 words a 15,999-entry vector was accepted."""
+        import pytest
+
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        n = Space.MAX_WORDS + 1000
+        words = [Word("whale") for _ in range(n)]
+        with pytest.raises(ValueError, match="entries for"):
+            Space(words, FORMS["lune"], max_runs=1,
+                  weights=[1.0] * (n - 1), ask=60)

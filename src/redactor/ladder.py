@@ -105,7 +105,9 @@ kept.
 
 The parser rejects a real share of what reaches it, so stopping dead on the
 deadline returns nothing whenever the best-weighted candidate is one of the
-rejects. Ten parses is a few tens of milliseconds against a ninety second rung.
+rejects. Ten candidates, not ten parses: each one costs a parse per line of its
+form, so a ballad spends forty. A ten-word line measures 37.8ms here, which
+puts the worst case in the low seconds against a ninety second rung.
 """
 
 
@@ -114,18 +116,24 @@ def _mean_weight(space, c) -> float:
 
     The geometric mean, which is the table's own product normalised by the
     number of words a poem keeps. Among poems keeping the same number of words
-    it reproduces the table's order exactly, and an arithmetic mean does not:
-    over the 1,521 lune erasures of the 43-word Moby fixture in
-    tests/test_pipeline.py at max_runs=2, comparing only within one kept-word
-    count, the geometric mean disagrees with the product on 0 of 231,252 pairs
-    and the arithmetic mean on 3,216. An arithmetic mean is also blind to a
-    single very bad word, which is the case the weighting exists to catch.
+    it reproduces the table's order exactly, and an arithmetic mean does not.
+    Over the 1,521 lune erasures of the 43-word Moby fixture at max_runs=2,
+    comparing only within one kept-word count, the geometric mean disagrees
+    with the product on 0 of 231,252 pairs and the arithmetic mean on 3,216.
+    An arithmetic mean is also blind to a single very bad word, which is the
+    case the weighting exists to catch.
 
-    Across different kept-word counts it departs from the table deliberately.
-    A product over weights in (0, 1] shrinks with every word kept, so the table
-    prefers shorter poems and the division takes that back out. On the same
-    fixture the two orders part on 7.1% of all comparable pairs, which is the
-    length preference being removed and not an error. Forms never meet here,
+    Those counts need their convention stated or they cannot be rechecked. A
+    pair counts only where the two products differ strictly, and a disagreement
+    is any pair the candidate score fails to order the same strict way, so a
+    tie in the candidate score counts against it. Under other conventions the
+    arithmetic figure lands anywhere from 3,022 to 3,574.
+    `test_the_pair_counts_in_this_docstring_reproduce` computes all of it.
+
+    Across different kept-word counts the geometric mean departs from the table
+    deliberately, on 7.09% of 1,079,523 comparable pairs. A product over
+    weights in (0, 1] shrinks with every word kept, so the table prefers
+    shorter poems and the division takes that back out. Forms never meet here,
     since `climb` returns at the first rung that yields and every candidate in
     a pool shares one form.
     """
@@ -249,10 +257,12 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
         new = unseen(batch, seen)
         # One empty batch is not an empty space. Under a uniform draw it was
         # close enough, but a weighted draw returns its favourites first, so
-        # early batches repeat while plenty is still unseen: on one 918-poem
-        # rung a weighted draw stopped at 286 to 341 distinct poems across
-        # three seeds where a uniform draw reached 897. Several in a row is the
-        # signal, and the count resets on any progress.
+        # early batches repeat while plenty is still unseen. On the 1,521-poem
+        # lune space of the Moby fixture, batches of 120 at seeds 1 to 3, one
+        # empty batch ends the draw at 385 to 469 distinct poems and three ends
+        # it at 606 to 675, against 1,485 to 1,505 for a uniform draw that
+        # stops the same way. Several in a row is the signal, and the count
+        # resets on any progress.
         dry = dry + 1 if not new else 0
         if dry >= DRY_BATCHES:
             break
@@ -267,9 +277,9 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
             kept.append(c)
         # Checked after the append, not before it. Checking first discarded a
         # pool that had cleared every cheap gate the moment the draw loop ran
-        # the clock out, because that loop exits *when* the deadline passes: a
-        # 2,919-poem rung came back with nothing where the budgeted loop it
-        # replaced returned what it had.
+        # the clock out, because that loop exits *when* the deadline passes.
+        # `test_a_spent_deadline_returns_what_was_vetted` is the case: it comes
+        # back empty with the check in front and non-empty with it behind.
         #
         # Checking after is not enough on its own. The parser rejects a real
         # share of what reaches it, so if the best-weighted candidate is one of

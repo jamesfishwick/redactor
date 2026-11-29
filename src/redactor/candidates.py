@@ -191,15 +191,18 @@ class Space:
     def __init__(self, words, form, max_runs: int = 2, meter: str | None = None,
                  scheme: str | None = None, parts: dict | None = None,
                  weights: list[float] | None = None, ask: int = 0):
-        if len(words) > self.MAX_WORDS:
-            words = words[:self.MAX_WORDS]
-            if weights is not None:
-                weights = weights[:self.MAX_WORDS]
         if weights is not None:
-            # A caller who hands a vector the wrong length gets an IndexError
-            # from the middle of the table build, naming neither the caller nor
-            # the length. An all-zero vector is worse: every branch scores zero,
-            # nothing is ever kept, and `sample` spins instead of returning.
+            # Checked against the caller's own lengths, before the cap trims
+            # both. Validating afterwards compared two already-truncated lists,
+            # which are equal whatever the caller passed, so on any page over
+            # MAX_WORDS the check stopped checking: at 16,000 words a vector of
+            # 15,999 entries was accepted and one of 14,999 was refused.
+            #
+            # A caller who hands a vector the wrong length otherwise gets an
+            # IndexError from the middle of the table build, naming neither the
+            # caller nor the length. An all-zero vector is worse: every branch
+            # scores zero, nothing is ever kept, and `sample` spins instead of
+            # returning.
             if len(weights) != len(words):
                 raise ValueError(
                     f"weights has {len(weights)} entries for {len(words)} words")
@@ -212,6 +215,10 @@ class Space:
             # for, and a default here would decide that quietly.
             if ask <= 0:
                 raise ValueError("weights need an ask to be weighed against")
+        if len(words) > self.MAX_WORDS:
+            words = words[:self.MAX_WORDS]
+            if weights is not None:
+                weights = weights[:self.MAX_WORDS]
         self.weights = weights
         self.ask = ask
         self.w = words
