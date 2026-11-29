@@ -681,77 +681,6 @@ class TestFluidColor:
         assert fluid > 20
 
 
-class TestHalo:
-    """The paper left around a kept run must not uncover its neighbours."""
-
-    def row(self, *spans):
-        return [Word(t, left=ln, top=10, width=w, height=12, line="1")
-                for t, ln, w in spans]
-
-    def test_stops_short_of_a_close_neighbour(self):
-        ws = self.row(("kept", 100, 40), ("next", 148, 40))
-        _left, _top, right, _bottom = render._halo([0], ws, pad=20)
-        assert right <= 148, f"halo reached {right}, neighbour starts at 148"
-
-    def test_splits_the_gap_rather_than_taking_it_all(self):
-        ws = self.row(("kept", 100, 40), ("next", 160, 40))
-        _, _, right, _ = render._halo([0], ws, pad=20)
-        assert right == 140 + (20 - render.SAFETY) // 2
-
-    def test_pads_even_where_the_neighbour_leaves_no_room(self):
-        """OCR boxes sitting inside their own glyphs cuts both ways.
-
-        Stopping the chip at its own box clips its own first letter. Measured
-        at twice scale, a run whose neighbour sat 12 pixels off got one pixel
-        of pad and lost the stem of its "t".
-        """
-        ws = self.row(("kept", 100, 40), ("next", 140 + render.SAFETY, 40))
-        _, _, right, _ = render._halo([0], ws, pad=20)
-        assert right > 140
-
-    def test_the_floor_still_stops_short_of_the_neighbours_box(self):
-        ws = self.row(("kept", 100, 40), ("next", 140 + render.SAFETY, 40))
-        _, _, right, _ = render._halo([0], ws, pad=20)
-        assert right <= 140 + render.SAFETY
-
-    def test_never_takes_more_than_half_the_gap(self):
-        """A floor that only stopped at the neighbour's box overrode SAFETY.
-
-        Measured before this bound: 524 of 536 word gaps on one page reached
-        further than they had, and the black style, whose pad equals the
-        floor, had SAFETY stop binding at every gap.
-        """
-        for gap in range(40):
-            ws = self.row(("kept", 100, 40), ("next", 140 + gap, 40))
-            _, _, right, _ = render._halo([0], ws, pad=20)
-            assert right - 140 <= gap // 2, f"gap {gap}: took {right - 140}"
-
-    def test_a_touching_neighbour_gets_no_pad_at_all(self):
-        """The floor is bounded by the gap, so a gap of nothing gives nothing."""
-        ws = self.row(("kept", 100, 40), ("next", 140, 40))
-        _, _, right, _ = render._halo([0], ws, pad=20)
-        assert right == 140
-
-    def test_uses_the_full_pad_with_room_to_spare(self):
-        ws = self.row(("kept", 100, 40), ("next", 400, 40))
-        _, _, right, _ = render._halo([0], ws, pad=7)
-        assert right == 147
-
-    def test_clamps_against_the_line_above(self):
-        ws = [Word("above", left=100, top=0, width=40, height=12, line="1"),
-              Word("kept", left=100, top=16, width=40, height=12, line="2")]
-        _, top, _, _ = render._halo([1], ws, pad=20)
-        assert top >= 12, f"halo reached {top}, line above ends at 12"
-
-    def test_ignores_a_word_that_does_not_sit_over_the_run(self):
-        """A word on the line above but elsewhere across the page cannot be
-        uncovered by padding upward, so it must not clamp the halo."""
-        ws = [Word("elsewhere", left=400, top=0, width=40, height=12, line="1"),
-              Word("kept", left=100, top=16, width=40, height=12, line="2")]
-        _, top, _, _ = render._halo([1], ws, pad=6)
-        assert top == 10
-
-
 class TestErase:
     def test_rejects_an_unknown_style(self):
         with pytest.raises(ValueError, match="unknown style"):
@@ -855,19 +784,6 @@ class TestErasePixels:
             if self.contrast(out, box, around=0) > 0.06:
                 left.append(word.text)
         return out, left
-
-    def chip_bands(self, ws, keep, h=12):
-        """Row bands the restored run can light on its own.
-
-        The run comes back with paper around it, so what reads as ink in the
-        output is the halo, not the word, and it can straddle one more band
-        than its own height covers. Derived rather than fixed, because the
-        halo is the style's pad clamped against the leading, and a bound
-        written down as a number goes stale the moment either moves.
-        """
-        _, top, _, bottom = render._halo(keep, ws,
-                                         round(7 * render.text_unit(ws)))
-        return (bottom - top) // h + 2
 
     @pytest.mark.parametrize("style", ["black", "whiteout"])
     def test_a_poem_on_one_line_still_covers_the_rest(self, tmp_path, style,
@@ -978,12 +894,26 @@ class TestErasePixels:
         assert left == [], f"the band fell short: {left} survived"
 
     @pytest.mark.parametrize("style", ["black", "whiteout"])
-    def test_the_erased_word_goes_and_the_kept_word_stays(self, tmp_path, style):
+    def test_the_erased_word_goes_and_the_kept_word_stays(self, tmp_path, style,
+                                                          monkeypatch):
         png, ws = self.page(tmp_path)
+        # Framing off, so the two words keep the coordinates they were
+        # measured at. Before both styles marked one run at a time, a style
+        # covered the whole column and any crop of it was covered too, so
+        # reading post-frame coordinates as if they were page coordinates
+        # happened to give the right answer.
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
         dest = render.erase(png, ws, [0], tmp_path / "out.png", style=style,
                             seed=1)
         assert self.contrast(dest, (40, 40, 140, 64)) > 0.15, "kept word lost"
-        assert self.contrast(dest, (240, 40, 340, 64)) < 0.06, "erased word survived"
+        # The erased word is judged on its own box. Sampling the paper
+        # around it was fine when a style filled the whole column, and says
+        # nothing now that both styles mark one run at a time: what the
+        # padding picks up is the edge of the mark against bare paper, which
+        # is the look rather than a word that got away.
+        assert self.contrast(dest, (240, 40, 340, 64), around=0) < 0.06, \
+            "erased word survived"
 
     def test_whiteout_is_mixed_from_the_page(self, tmp_path):
         png, ws = self.page(tmp_path)

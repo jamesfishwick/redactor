@@ -59,22 +59,7 @@ does not keep can be uncovered by a stroke that happened to end short."""
 TEAR = 16
 """Amplitude of the torn edge, in pixels. Must stay under FLUID_PAD."""
 
-SAFETY = 4
-"""Pixels held back from the gap between a kept run and its neighbour, to
-absorb the difference between an OCR box and the ink it reports."""
 
-GLYPH_FLOOR = 3
-"""Pixels a kept run gets either side whatever its neighbours leave.
-
-The same slack SAFETY allows for runs the other way: a box sitting inside its
-own glyph clips that glyph when the chip stops at the box. Measured on a page
-captured at twice scale, a run whose neighbour sat 12 pixels off got a single
-pixel of pad and lost the stem of its first letter.
-
-Bounded by half the gap, because a floor that only stopped at the neighbour's
-box would override SAFETY wherever the gap is under `SAFETY + 2 * GLYPH_FLOOR`,
-which is most of them: 524 of 536 word gaps on one page, and every gap at all
-wherever the caller's pad is no larger than the floor."""
 
 FRAME_PAD = 8
 """Paper kept above and below the lines the window shows.
@@ -329,40 +314,6 @@ def _seed(seed: int | None, bump: int = 0) -> list[str]:
     return [] if seed is None else ["-seed", str(seed + bump)]
 
 
-def _ragged(size: tuple[int, int], jitter: int, dest: Path, magick: str,
-            seed: int | None, bump: int = 0, sigma: float | None = None) -> Path:
-    """A white field with a brushed edge, for use as an alpha mask.
-
-    The boundary is pushed around by a displacement map of blurred noise,
-    which wanders at the scale of the blur. Scattering the edge pixels instead
-    -- `-spread` -- only frays it by a pixel or two, which disappears at any
-    size worth looking at.
-
-    The blur has to be scaled to the shape. Noise blurred wider than the shape
-    is short is near enough constant across it, and a constant displacement
-    map slides the whole rectangle sideways instead of disturbing its edge.
-
-    The masks must carry no alpha of their own. A grayscale image with an
-    alpha channel composites as transparency rather than as a mask, and
-    CopyOpacity then silently reproduces the untouched rectangle.
-    """
-    w, h = size
-    pad = jitter + 2
-    sigma = max(1.5, sigma if sigma is not None else min(w, h) / 7)
-    _run([magick, "-size", f"{w + 2 * pad}x{h + 2 * pad}", "xc:black",
-          "-fill", "white",
-          "-draw", f"rectangle {pad},{pad} {pad + w - 1},{pad + h - 1}",
-          "(", "-size", f"{w + 2 * pad}x{h + 2 * pad}", *_seed(seed, bump),
-          "xc:gray(50%)", "+noise", "Random",
-          "-channel", "R", "-separate", "+channel", "-blur", f"0x{sigma:.1f}",
-          "-auto-level", ")",
-          "-compose", "Displace", "-define", f"compose:args={jitter}x{jitter}",
-          "-composite", "-alpha", "off", "-colorspace", "Gray",
-          "-blur", "0x0.6", "-threshold", "50%",
-          "-crop", f"{w}x{h}+{pad}+{pad}", "+repage", str(dest)])
-    return dest
-
-
 def _brush(size: tuple[int, int], passes: int, dest: Path, magick: str,
            seed: int | None, unit: float = 1.0) -> Path:
     """Streaks along the line of type, full contrast, for the caller to level.
@@ -410,101 +361,31 @@ def _brush(size: tuple[int, int], passes: int, dest: Path, magick: str,
     return dest
 
 
-def _halo(span: list[int], words, pad: int, safety: int = SAFETY,
-          floor: int = GLYPH_FLOOR) -> tuple[int, int, int, int]:
-    """The box restored for one kept run: the run, plus paper around it.
-
-    The halo is what makes a run look brushed around rather than cut out, but
-    it is bounded by the gap it has to stop in. Pad a run too far toward its
-    neighbour and the neighbour shows -- a letter or two of a word the poem
-    never kept, which reads as a mistake in the erasure rather than as a mark
-    on it. So each side is clamped independently against the nearest word that
-    could be exposed on that side.
-
-    `safety` comes off the gap before it is halved, because the boxes being
-    measured are OCR's and OCR's boxes are not the ink. A box that sits a few
-    pixels inside its own glyphs makes an apparently safe half-gap reach them
-    anyway, which is how a stray first letter gets left standing beside a kept
-    run.
-    """
-    line = words[span[0]].line
-    left = min(words[j].left for j in span)
-    right = max(words[j].left + words[j].width for j in span)
-    top = min(words[j].top for j in span)
-    bottom = max(words[j].top + words[j].height for j in span)
-
-    # Excluded by position, not by value: Word is a frozen dataclass, so a
-    # word repeated on the page equals the one in the run and `index` would
-    # find the wrong occurrence.
-    held = set(span)
-    placed = [w for i, w in enumerate(words) if w.placed and i not in held]
-    row = [w for w in placed if w.line == line]
-    before = [w.left + w.width for w in row if w.left + w.width <= left]
-    after = [w.left for w in row if w.left >= right]
-    # Only words that actually sit above or below this run can be uncovered by
-    # a vertical pad; one further along an adjacent line cannot.
-    over = [w for w in placed
-            if w.line != line and w.left < right and w.left + w.width > left]
-    above = [w.top + w.height for w in over if w.top + w.height <= top]
-    below = [w.top for w in over if w.top >= bottom]
-
-    def share(gap):
-        return max(0, min(pad, max(min(floor, gap // 2), (gap - safety) // 2)))
-
-    lp = pad if not before else share(left - max(before))
-    rp = pad if not after else share(min(after) - right)
-    tp = pad if not above else share(top - max(above))
-    bp = pad if not below else share(min(below) - bottom)
-    return left - lp, top - tp, right + rp, bottom + bp
-
-
-def _spare_the_type(mask: Path, span: list[int], words, left: int, top: int,
-                    magick: str) -> Path:
-    """Force the mask opaque over the words themselves.
-
-    The torn edge is what makes a restored run read as brushwork rather than
-    as a rectangle, and it erodes inward from the edges of the chip. `_halo`
-    gives that tear somewhere to happen by padding the run, but it clamps the
-    pad against the neighbour it must not expose, and on a justified line
-    there is nothing to give: one statute put a kept word flush against the
-    next with a pad of zero while the tear reached seven pixels in, which ate
-    the final `l` of `shall` and published a poem ending in `shal`.
-
-    So the tear is allowed the margin and nothing else. Where a run has room
-    its edge still wanders; where it has none the type survives whole.
-    """
-    l0 = min(words[j].left for j in span) - left
-    t0 = min(words[j].top for j in span) - top
-    l1 = max(words[j].left + words[j].width for j in span) - left
-    t1 = max(words[j].top + words[j].height for j in span) - top
-    _run([magick, str(mask), "-fill", "white", "-stroke", "white",
-          "-draw", f"rectangle {l0},{t0} {l1},{t1}", str(mask)])
-    return mask
-
-
-def _black(png: Path, words, keep, dest: Path, box, pad: int, magick: str,
+def _black(png: Path, words, keep, dest: Path, box, magick: str,
            band: tuple[int, int] | None = None) -> Path:
-    unit = text_unit(words)
-    safety, floor = round(SAFETY * unit), round(GLYPH_FLOOR * unit)
-    x0, y0, x1, y1 = box
-    if band:
-        y0, y1 = max(y0, band[0]), min(y1, band[1])
-    work = dest.parent
-    base = work / "_base.png"
-    _run([magick, str(png), "-fill", "black",
-          "-draw", f"rectangle {x0},{y0} {x1},{y1}", str(base)])
+    """An opaque bar over each run of erased words.
 
-    cmd = [magick, str(base)]
-    for n, span in enumerate(_runs(sorted(keep), words)):
-        left, top, right, bottom = _halo(span, words, pad, safety, floor)
-        chip = work / f"_chip{n}.png"
-        _run([magick, str(png), "-crop",
-              f"{right - left}x{bottom - top}+{left}+{top}", "+repage", str(chip)])
-        cmd += [str(chip), "-geometry", f"+{left}+{top}", "-composite"]
-    cmd.append(str(dest))
-    _run(cmd)
+    Same geometry as the fluid and for the same reasons. Filling the column
+    and restoring the survivors painted over every figure and rule that
+    shared it, and left a lighter patch around each kept phrase where the
+    chip came back. A bar is ruled rather than brushed, so it takes the mask
+    without the fraying.
+    """
+    work = dest.parent
+    w, h = page_size(png, magick)
+    mask = _strokes(words, keep, (w, h), text_unit(words),
+                    work / "_strokes.png", magick, None, band, ragged=False)
+    if mask is None:
+        shutil.copyfile(png, dest)
+        return dest
+
+    bar = work / "_bar.png"
+    _run([magick, "-size", f"{w}x{h}", "xc:black", str(mask),
+          "-alpha", "off", "-compose", "CopyOpacity", "-composite", str(bar)])
+    _run([magick, str(png), str(bar), "-compose", "Over", "-composite",
+          str(dest)])
     _cleanup(work)
-    base.unlink(missing_ok=True)
+    bar.unlink(missing_ok=True)
     return dest
 
 
@@ -522,7 +403,8 @@ def page_size(png: Path, magick: str = "magick") -> tuple[int, int]:
 
 def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
              dest: Path, magick: str, seed: int | None,
-             band: tuple[int, int] | None = None) -> Path | None:
+             band: tuple[int, int] | None = None,
+             ragged: bool = True) -> Path | None:
     """One stroke per run of erased words, as an alpha mask.
 
     Grouped by run rather than by word because that is what the brush does.
@@ -567,8 +449,12 @@ def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
         # Jitter runs along the stroke and not across it. Varying the top and
         # bottom edges by even a pixel each closes a tight leading now and
         # then, and one welded pair of lines reads as the slab.
-        x0 = min(x.left for x in on) - rng.randint(0, reach)
-        x1 = max(x.left + x.width for x in on) + rng.randint(0, reach)
+        # A bar is ruled and a brush stroke is not, so only one of the two
+        # gets ends that differ from each other.
+        back = rng.randint(0, reach) if ragged else reach // 2
+        ahead = rng.randint(0, reach) if ragged else reach // 2
+        x0 = min(x.left for x in on) - back
+        x1 = max(x.left + x.width for x in on) + ahead
         y0 = min(x.top for x in on) - over
         y1 = max(x.top + x.height for x in on) + over
         marks.append(f"rectangle {x0},{y0} {x1},{y1}")
@@ -580,6 +466,10 @@ def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
     for at in range(0, len(marks), 400):
         _run([magick, str(flat), "-fill", "white",
               "-draw", " ".join(marks[at:at + 400]), str(flat)])
+
+    if not ragged:
+        flat.replace(dest)
+        return dest
 
     # The ends and edges wander. Blurred at the scale of a line rather than
     # of the page, so a stroke frays without reaching its neighbour.
@@ -684,8 +574,7 @@ def erase(png: Path, words, keep: list[int], dest: Path,
         out = _whiteout(png, words, keep, dest, box, magick, seed, color,
                         limit, band)
     else:
-        out = _black(png, words, keep, dest, box, round(pad * unit), magick,
-                     band)
+        out = _black(png, words, keep, dest, box, magick, band)
     return _frame(out, words, keep, box, magick, ranges)
 
 
