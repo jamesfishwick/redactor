@@ -438,6 +438,42 @@ class TestGalleryHeaderIsNotDuplicated:
         assert out.count("# Gallery") == 1
 
 
+class TestThePageLineIdentity:
+    """`line` has to separate two elements sharing a baseline.
+
+    Contiguity is judged on it in three places: the table, the sampler and
+    the render. Dropping the tag from the id left the whole suite green
+    while changing the contiguity structure of every page that sets an
+    inline element inside a paragraph.
+    """
+
+    def test_an_inline_element_takes_its_own_line_id(self, tmp_path):
+        import pytest
+        pytest.importorskip("playwright")
+
+        from redactor import dom
+
+        html = ("<!doctype html><html><body><article><p>"
+                "The keeper walked the long stone wall and counted "
+                "<em>every single lantern</em> he had lit that evening, "
+                "thinking of the winter and the boats that never came."
+                "</p></article></body></html>")
+        page = tmp_path / "p.html"
+        page.write_text(html)
+        got = dom.read(f"file://{page}", tmp_path / "p.png", body_only=False)
+        assert got is not None, "the fixture page did not read at all"
+        ws = got.words
+        assert any(x.text == "lantern" for x in ws), "the <em> text was dropped"
+
+        rows: dict[int, set[str]] = {}
+        for x in ws:
+            rows.setdefault(x.top, set()).add(x.line)
+        shared = [tops for tops, ids in rows.items() if len(ids) > 1]
+        assert shared, (
+            "no baseline carried two line ids, so the fixture never put the "
+            "<em> beside the paragraph text and this proves nothing")
+
+
 class TestASeedReachesEveryDraw:
     """`--seed` has to reach the section and the candidates, not just the brush.
 
