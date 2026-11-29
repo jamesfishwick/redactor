@@ -56,9 +56,10 @@ def normalize_ok(token: str) -> bool:
     letters before the CMU lookup, so a digit is silently worth nothing:
     "2026" counted zero syllables and "52-year-old" counted two, and a
     published tanka's second line read "grandmother's 52-year-old Christmas"
-    at a counted seven against a spoken eleven. A token worth zero can also
-    be inserted anywhere in a line at no cost to the count, so the draw has
-    an active reason to prefer one.
+    at a counted seven against a spoken ten. Counted from CMU, reading the
+    numeral as "fifty-two": grandmother's 3, fifty 2, two 1, year 1, old 1,
+    Christmas 2. A token worth zero can also be inserted anywhere in a line
+    at no cost to the count, so the draw has an active reason to prefer one.
 
     Spelling the digits out would need a pronunciation convention the page
     cannot supply, since "2026" is read both "twenty twenty-six" and "two
