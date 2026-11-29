@@ -3,6 +3,13 @@ name: ci
 on:
   push:
     branches: [main]
+    # The agent commits to main every time it publishes, and it writes only
+    # these. Three commits per run, none of them code, and the concurrency
+    # group cancelled two of every three CI runs they started. Nothing here
+    # can change a test result.
+    paths-ignore:
+      - "erasures/**"
+      - "GALLERY.md"
   pull_request:
 
 # This job reads the repo and reports a result. It writes nothing, so it is
@@ -56,5 +63,18 @@ jobs:
       - name: Install just
         run: uv tool install rust-just
 
+      # Static, so the key needs no inputs. Without this the corpus is
+      # fetched on every run.
+      - name: Cache the nltk corpus
+        uses: actions/cache@v4
+        with:
+          path: ~/nltk_data
+          key: nltk-punkt-v1
+
+      # Before the suite, not during it. The tests run with no network, so a
+      # corpus fetched mid-run fails rather than downloading.
+      # No warm step of its own: `just check` depends on `just warm`, which
+      # is what keeps this job and a local run meaning the same thing. The
+      # cache above is what keeps it from fetching on every run.
       - name: Check
         run: just check

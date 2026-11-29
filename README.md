@@ -140,15 +140,31 @@ So the framing is decided separately, and it is the part that keeps the result a
 
 Both styles take `--seed`, and the same seed renders the same page. That holds within one ImageMagick build. The noise generator is free to change between versions, so a seed is not a durable description of a render.
 
+## Reading a page
+
+Three readers, asked in order, and the order is the point.
+
+The browser's own DOM goes first. It knows each word exactly and knows whether that word sits in a nav, a footer or a cookie bar, which is what lets the furniture be dropped before a poem is built out of it. A thin answer falls through to the next reader.
+
+Steel comes second. It is a Sprites connector, so the gateway authenticates by Fly request signature and no key is read or stored, and it fetches from its own machines: one album page that answered this browser with nothing at all gave Steel 1,160 words. The markup still goes back through the browser, because an erasure needs a box per word and HTML carries none. Set `REDACTOR_STEEL_CONNECTION` to pin a connector id. With none set it is discovered from the gateway, and with none attached the stage says so and is skipped. Steel follows its own redirects, so more words can mean a different document published against the url you asked for, and a read whose title differs from the local one is refused on that basis. Where the browser returned nothing at all there is no local title to compare, so that read is still accepted on word count: the case the album page above describes is the case the guard does not cover, and closing it needs the final url from the scrape. Tracked in [#47](https://github.com/jamesfishwick/redactor/issues/47).
+
+OCR is last, for the page that is an image of text. It reads the screenshot, so unlike the other two it has no idea what is furniture, and everything it returns is judged against the consent-wall wording for that reason.
+
+A page that answers with a bot challenge is refused, and nothing after it runs. The DOM's refusal is checked before either fallback starts, so Steel is never handed the url and OCR never screenshots the page. A challenge Steel collects is a different fact, and costs Steel's read instead. Steel fetches from its own machines, so the site refusing Steel says nothing about the page this browser rendered, and OCR reads what this browser rendered. Dropping the page there lost an image-of-text page that had rendered here perfectly well and only rendered thin. Measured on a Cloudflare interstitial, Steel's residential proxy returned the same interstitial, so there was nothing to gain either way, and a site declining automated access is still declining it. The distinction the whole arrangement rests on is between a page the browser _could not_ read, which is what the fallbacks exist for, and a page it read and refused, which they must not undo.
+
 ## Publishing
 
 `--publish owner/repo` writes the result through the GitHub Sprites connector: the poem, the render, and the provenance to check it. From inside a Sprite the gateway identifies the caller by Fly's request signature, so no token is read, stored or passed.
 
 With no `ANTHROPIC_API_KEY` the pipeline still completes. It picks arbitrarily from the candidate set, and the result is still form-correct and still readable. It just isn't chosen.
 
+It commits to `main`, three commits a run: the render, the poem, and the gallery entry. Pull before you push and expect to do it often, because the schedule fires every two hours whether or not anyone is working. The split that keeps this survivable is that the agent writes only `erasures/` and `GALLERY.md` and never touches anything a person edits. CI skips those paths, so a publish costs no build.
+
 ## Requirements
 
 Python 3.11, plus `tesseract` and ImageMagick's `magick` for the rendered output, and a Chrome or Chromium binary for the screenshot. `--no-image` needs none of those.
+
+`just warm` once before the tests. Scansion goes through `prosodic`, which asks nltk for the `punkt` corpus the first time it parses a line, and nltk fetches it over the network. The suite runs with no network at all, so a corpus arriving mid-run fails instead of downloading.
 
 Part-of-speech pruning is optional. Install `spacy` and `en_core_web_sm` to enable it. Without them the contiguity limit carries the pruning on its own.
 

@@ -1,9 +1,38 @@
 # Gallery
 
-Every erasure this agent has published, newest first. Each one deletes words from a single page and keeps the rest in their original order.
+Every erasure this agent has published, newest first. Each one deletes words
+from a single page and keeps the rest in their original order.
 
-The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
+The agent writes this file. It was pruned once by hand, after the reader
+learned to skip page furniture: several early entries had erased a cookie
+banner or a nav bar rather than an article.
 
+## 2026-11-29-150224
+
+```
+The trick is to give a right answer few
+If one of yours is turned away and you
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-150224/erasure.png)
+
+couplet, from <https://boreen.ie/about>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-150224)
+
+---
+## 2026-11-29-051812
+
+```
+kind of like Geico. I like their
+commercials. Caveman, New
+Wave Grateful Dead,” Casale notes.
+“We have the people who
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-051812/erasure.png)
+
+quatrain, from <https://chicagonewsjournal.com/riding-along-with-devo-at-macys-100th-thanksgiving-day-parade/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-051812)
+
+---
 ## 2026-11-29-043253
 
 ```
@@ -19,7 +48,53 @@ family the steamed pudding
 tanka, from <https://www.bbc.co.uk/news/articles/cmg46xqg5gglo>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-043253)
 
 ---
+## 2026-11-29-033734
 
+```
+Ask Me Another Terms of Service (last
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-033734/erasure.png)
+
+pentameter, from <https://archive.org/details/askmeanotherques0000unse_b2z0/page/n6/mode/1up>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-033734)
+
+---
+## 2026-11-29-033234
+
+```
+transmission, clutch and housing, and
+gone too the power loss
+from the gear train. This housing had
+to be diverted from
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-033234/erasure.png)
+
+ballad, from <https://www.vintagekarts.com/mcstory.htm>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-033234)
+
+---
+## 2026-11-29-011717
+
+```
+Ask me another! Terms of Service (last
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-011717/erasure.png)
+
+pentameter, from <https://archive.org/details/askmeanotherques00spafrich/page/n6/mode/1up>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-011717)
+
+---
+## 2026-11-28-223417
+
+```
+appeared immensely older than itself.
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-28-223417/erasure.png)
+
+pentameter, from <https://blue-continuum.com/the-brain-is-wider-than-the-sky>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-28-223417)
+
+---
 ## 2026-11-28-185954
 
 ```
