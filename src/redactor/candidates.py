@@ -205,6 +205,13 @@ class Space:
                     f"weights has {len(weights)} entries for {len(words)} words")
             if not any(weights):
                 raise ValueError("weights are all zero, so no poem can be drawn")
+            # Weighting is decided against the ask, so weights without one put
+            # the threshold at WEIGHT_RATIO and let a fourteen-poem rung draw
+            # weighted, which is the regression the threshold exists to stop.
+            # A caller that wants the weights wants to say what it is asking
+            # for, and a default here would decide that quietly.
+            if ask <= 0:
+                raise ValueError("weights need an ask to be weighed against")
         self.weights = weights
         self.ask = ask
         self.w = words
@@ -337,10 +344,15 @@ class Space:
     gave up and the page yielded nothing at all.
 
     The test that matters is whether a weighted draw can still fill the ask with
-    distinct poems, and it is measured rather than assumed. Drawing `want` from
-    spaces of 94 to 358 poems against an ask of 60, the last space that could
-    not fill it holds 2.3x the ask and the first that could holds 2.4x. Four
-    leaves margin: at 4x the draw came back with 80 distinct poems.
+    distinct poems, and it is measured. Over the lune and haiku spaces of the
+    first 16 to 43 words of the Moby fixture in tests/test_pipeline.py, at
+    max_runs=2 and an ask of 60, the last space that could not fill it holds
+    2.30x the ask and the first that could holds 2.35x. Four leaves margin: the
+    three spaces nearest 4x returned 80, 83 and 92 distinct poems.
+
+    The fixture has to be named for any of that to mean anything. Reading lune
+    alone moves the crossing to 1.95x and 2.75x, so a figure here without its
+    page and its form cannot be rechecked by anybody.
 
     A space smaller than this draws uniformly, which is the behaviour every
     space had before weighting existed.

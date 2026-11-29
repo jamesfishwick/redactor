@@ -132,11 +132,18 @@ def _pick(text: str, pool, log=None):
         # sixty poems a tie at the top is the normal case.
         score, n, note = max(scored, key=lambda t: (t[0], -t[1]))
         return pool[n], note
-    if scored and log:
-        # Below the quarter mark something went wrong with the reply rather
-        # than with the poems, and treating one parsed line out of sixty as a
-        # verdict on all sixty is how a truncated answer passes for a judgement.
-        log(f"only {len(scored)} of {len(pool)} poems scored, so ignoring them")
+    if scored:
+        # Too few to trust, and the digit scrape below must not see it either.
+        # Falling through sent a reply of three good scores to a reader that
+        # concatenates the digits of its first line, so `1: 5 the clearest of
+        # them` became index 15 and published a poem the model never named,
+        # under two log lines that contradicted each other. Returning None
+        # hands the caller back to its own arbitrary pick, which is honest
+        # about being arbitrary.
+        if log:
+            log(f"only {len(scored)} of {len(pool)} poems scored, "
+                f"so the reply is no judgement")
+        return None
 
     head, _, note = text.partition("\n")
     digits = "".join(ch for ch in head if ch.isdigit())

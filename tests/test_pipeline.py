@@ -660,7 +660,7 @@ class TestWeightedDraw:
         from redactor.candidates import Space
         w = self._page(repeat=2)
         plain = Space(w, (5, 7, 5), max_runs=2)
-        heavy = Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w))
+        heavy = Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1)
         assert heavy.count() == plain.count()
 
     def test_a_weighted_draw_reaches_for_content_words(self):
@@ -679,7 +679,7 @@ class TestWeightedDraw:
 
         plain = function_fraction(Space(w, (5, 7, 5), max_runs=2))
         heavy = function_fraction(
-            Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w)))
+            Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1))
         assert heavy < plain, f"weighted {heavy:.3f} vs uniform {plain:.3f}"
 
     def test_a_weighted_draw_is_still_a_valid_poem(self):
@@ -687,7 +687,7 @@ class TestWeightedDraw:
         from redactor.candidates import Space
         from redactor.prosody import syllables
         w = self._page(repeat=3)
-        space = Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w))
+        space = Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1)
         for c in space.sample(25, __import__("random").Random(1)):
             counts = [sum(syllables(w[i].text) for i in line) for line in c.lines]
             assert counts == [5, 7, 5]
@@ -1449,6 +1449,8 @@ class TestWeightedDrawIsProportional:
         read by itself. This fails if the descent stops consulting the shared
         factor.
         """
+        import random
+
         from redactor import candidates, weigh
         from redactor.candidates import Space
         from redactor.prosody import FORMS
@@ -1460,7 +1462,16 @@ class TestWeightedDrawIsProportional:
         candidates._keep_factor = lambda weights, i: (seen.append(i), real(weights, i))[1]
         try:
             space = Space(words, FORMS["lune"], max_runs=2, weights=w, ask=1)
-            space.sample(5, __import__("random").Random(1))
+            # Build the weighted table first and throw away what that recorded.
+            # `_build` consults the factor too, so recording across both left
+            # the list non-empty whether the descent asked for it or not: this
+            # test passed with the descent multiply deleted, which is the exact
+            # drift it exists to catch. The table is cached after this call, so
+            # everything recorded below comes from the walk.
+            space.sample(1, random.Random(1))
+            assert space._wtable is not None
+            seen.clear()
+            space.sample(5, random.Random(1))
         finally:
             candidates._keep_factor = real
         assert seen, "the descent never asked for a keep factor"
@@ -1824,9 +1835,14 @@ class TestRankerContract:
 
         pool = [f"poem{i}" for i in range(60)]
         said = []
-        rank._pick("Here are my scores for the best poems.\n\n"
-                   "14: 2 flat and prosaic", pool, log=said.append)
-        assert any("ignoring" in m for m in said), said
+        got = rank._pick("Here are my scores for the best poems.\n\n"
+                         "14: 2 flat and prosaic", pool, log=said.append)
+        # None, so the caller falls back to its own arbitrary pick. Returning
+        # here used to fall through to the digit scrape, which read the same
+        # reply and published a poem the model never named.
+        assert got is None, got
+        assert any("no judgement" in m for m in said), said
+        assert not any("one index" in m for m in said), said
 
     def test_a_note_keeps_its_separator_off(self):
         """The fixture made `.strip()` a no-op, because the regex already ate
@@ -1837,3 +1853,106 @@ class TestRankerContract:
         got, note = rank._pick("1: 4 - plain and good   \n2: 1 dull", pool)
         assert got == "a"
         assert note == "plain and good"
+
+
+class TestScoreGateDoesNotLeak:
+    """A reply too thin to trust must not reach the digit scrape either."""
+
+    def test_a_thin_reply_returns_nothing_instead_of_a_scraped_index(self):
+        """The quarter-mark gate used to log that it was ignoring the scores
+        and then fall through to the legacy reader, which concatenates the
+        digits of the first line. `1: 5 the clearest of them` became index 15
+        and published poem15 with the rest of the reply as its caption."""
+        from redactor import rank
+
+        pool = [f"poem{i}" for i in range(1, 61)]
+        said = []
+        got = rank._pick("1: 5 the clearest of them\n"
+                         "2: 4 nearly as good\n"
+                         "3: 3 flat", pool, log=said.append)
+        assert got is None, f"published {got[0]} from a reply naming poems 1 to 3"
+        assert not any("one index" in m for m in said), said
+
+    def test_a_legacy_one_index_reply_still_works(self):
+        """The scrape is for a reply with no scored lines at all, which is the
+        older shape and still has to be understood."""
+        from redactor import rank
+
+        pool = [f"poem{i}" for i in range(1, 61)]
+        got, note = rank._pick("7\nthe quietest of them", pool)
+        assert got == "poem7"
+        assert note == "the quietest of them"
+
+
+class TestAskIsRequiredWithWeights:
+    def test_weights_without_an_ask_are_refused(self):
+        """The threshold is `ask * WEIGHT_RATIO`, so no ask put it at 4 and let
+        a fourteen-poem rung draw weighted, which is the regression the
+        threshold exists to stop."""
+        import pytest
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        words = [Word(t) for t in MOBY[:20]]
+        with pytest.raises(ValueError, match="need an ask"):
+            Space(words, FORMS["lune"], max_runs=2, weights=weigh.weights(words))
+
+
+class TestDeadlineGrace:
+    def test_a_rejected_best_candidate_does_not_empty_the_rung(self):
+        """Checking the clock after the append is not enough on its own. The
+        parser rejects a real share of what reaches it, so when the
+        best-weighted candidate is one of those the break still fired on an
+        empty `kept` and the rung came back with nothing."""
+        import time
+
+        from redactor import ladder
+        from redactor.candidates import Candidate
+        from redactor.source import Word
+
+        words = [Word(t) for t in ["whale", "harpoon", "ocean", "lantern"]]
+
+        class Pool:
+            def __init__(self):
+                self.weights = [1.0, 0.9, 0.8, 0.7]
+
+            def count(self):
+                return 10 ** 6
+
+            def sample(self, k, rng=None):
+                return [Candidate(((0,), (1,)), 2),
+                        Candidate(((2,), (3,)), 2)] * k
+
+        # The metre gates are patched on the module so `_draw` keeps the
+        # signature production uses. The parser rejects the first line it sees
+        # and accepts everything after, which is the case that emptied the rung.
+        seen = []
+
+        def violations(line):
+            seen.append(line)
+            return 5.0 if len(seen) == 1 else 0.0
+
+        real = time.monotonic
+        calls = []
+
+        def clock():
+            calls.append(1)
+            return real() + (0.0 if len(calls) <= 1 else 1e6)
+
+        old_scans, old_viol = ladder.scans, ladder.violations
+        ladder.scans = lambda line, pat: True
+        ladder.violations = violations
+        ladder.time.monotonic = clock
+        try:
+            got = ladder._draw(Pool(), words, patterns=["01", "01"], scheme=None,
+                               sample=60, max_draws=400,
+                               deadline=real() + 90, rng=None)
+        finally:
+            ladder.time.monotonic = real
+            ladder.scans, ladder.violations = old_scans, old_viol
+        assert got, "a rejected best candidate emptied the rung"
+        assert len(seen) <= 2 * (ladder.DEADLINE_GRACE + 1), (
+            f"the grace is unbounded: {len(seen)} lines parsed after the deadline")

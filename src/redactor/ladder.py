@@ -99,21 +99,35 @@ One is not enough once the draw is weighted, because a weighted sampler shows
 its favourites first and repeats them while plenty is still unseen.
 """
 
+DEADLINE_GRACE = 10
+"""Further candidates vetted after a rung's clock runs out, while none has been
+kept.
+
+The parser rejects a real share of what reaches it, so stopping dead on the
+deadline returns nothing whenever the best-weighted candidate is one of the
+rejects. Ten parses is a few tens of milliseconds against a ninety second rung.
+"""
+
 
 def _mean_weight(space, c) -> float:
     """What the sampler thought of this poem, per word it keeps.
 
-    The geometric mean, because that is the quantity the table scores. A cell
-    accumulates a product over kept words, so ranking by an arithmetic mean
-    ranks by something else: on one page's 918 poems the two orders disagreed
-    on 37,596 of 420,903 pairs, and an arithmetic mean is blind to a single very
-    bad word, which is the case the weighting exists to catch.
+    The geometric mean, which is the table's own product normalised by the
+    number of words a poem keeps. Among poems keeping the same number of words
+    it reproduces the table's order exactly, and an arithmetic mean does not:
+    over the 1,521 lune erasures of the 43-word Moby fixture in
+    tests/test_pipeline.py at max_runs=2, comparing only within one kept-word
+    count, the geometric mean disagrees with the product on 0 of 231,252 pairs
+    and the arithmetic mean on 3,216. An arithmetic mean is also blind to a
+    single very bad word, which is the case the weighting exists to catch.
 
-    Per word rather than total, because a product over weights in (0, 1] shrinks
-    with every word a poem keeps, so a total would rank by how few words a poem
-    has. Forms are never compared this way, since `climb` returns at the first
-    rung that yields and every candidate in a pool shares one form. What this
-    separates is poems of the same form that keep different numbers of words.
+    Across different kept-word counts it departs from the table deliberately.
+    A product over weights in (0, 1] shrinks with every word kept, so the table
+    prefers shorter poems and the division takes that back out. On the same
+    fixture the two orders part on 7.1% of all comparable pairs, which is the
+    length preference being removed and not an error. Forms never meet here,
+    since `climb` returns at the first rung that yields and every candidate in
+    a pool shares one form.
     """
     w = space.weights
     if not w:
@@ -240,7 +254,7 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
         pool += [c for c in new if cheap(c)]
 
     pool.sort(key=lambda c: -_mean_weight(space, c))
-    kept = []
+    kept, grace = [], DEADLINE_GRACE
     for c in pool:
         if len(kept) >= sample:
             break
@@ -251,8 +265,17 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
         # the clock out, because that loop exits *when* the deadline passes: a
         # 2,919-poem rung came back with nothing where the budgeted loop it
         # replaced returned what it had.
+        #
+        # Checking after is not enough on its own. The parser rejects a real
+        # share of what reaches it, so if the best-weighted candidate is one of
+        # those the break still fires on an empty `kept`. The grace buys a
+        # bounded number of further attempts, and only while nothing has been
+        # kept, so a spent rung gives up a few parses later instead of
+        # immediately.
         if time.monotonic() >= deadline:
-            break
+            if kept or grace <= 0:
+                break
+            grace -= 1
     # Whatever was vetted, and nothing that was not. Handing back the unvetted
     # pool would fill the gap with poems the parser never saw, which trades an
     # empty rung for a quiet drop in what gets published.
