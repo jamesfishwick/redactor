@@ -114,11 +114,12 @@ EXTRACT = r"""() => {
     // opens them with a capital, and a short node matched wherever its
     // letters fell inside a longer word.
     // Scanned rather than compiled. Building a pattern out of the node's
-    // own text made its length the engine's problem: V8 compiles a literal
-    // of 32,000 characters and throws "Invalid regular expression" at
-    // 33,000, and a <pre>-wrapped plain-text document is one such node, so
-    // a statute or a Gutenberg page took down the whole read through the
-    // broad except below. Searching for the string and checking the two
+    // own text made its length the engine's problem. V8 refuses a pattern
+    // past a size limit, and where that limit falls depends on the build
+    // and on what the escaping adds, so the only safe statement is that a
+    // long enough node throws. A <pre>-wrapped plain-text document is one
+    // such node, so a statute or a Gutenberg page took down the whole read
+    // through the broad except below. Searching for the string and checking the two
     // characters either side answers the same question and cannot throw.
     const nodeText = node.nodeValue.replace(/\s+/g, ' ').trim();
     let offArticle = false;
@@ -384,6 +385,29 @@ def _body_words(raw, allowlisted: bool = True):
 LINE_GAP = 1.0
 
 
+def _after_refusals(kept, lines):
+    """`(word, line)` for the words a poem may use, ids broken at a refusal.
+
+    Grouping runs over every box so that a dropped token does not leave a
+    hole the grouper reads as a column. That is the right question for the
+    gap and the wrong one for the run: a word the pool refuses is still ink
+    on the page, so a kept word either side of it belongs to a different
+    stroke.
+    """
+    from .source import normalize_ok
+
+    out, bump, dropped = [], 0, False
+    for w, ln in zip(kept, lines, strict=True):
+        if not normalize_ok(w["t"]):
+            dropped = True
+            continue
+        if dropped:
+            bump += 1
+            dropped = False
+        out.append((w, f"{ln}.{bump}"))
+    return out
+
+
 def _page_lines(boxes, gap_ratio: float = LINE_GAP) -> list[str]:
     """Group words into the stretches of ink a reader sees as one line.
 
@@ -460,7 +484,7 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 "`playwright install chromium`.")
         return None
 
-    from .source import Word, normalize_ok
+    from .source import Word
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--no-sandbox"])
@@ -562,8 +586,17 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
     # Wikipedia read from 19 line ids to 11 and its tanka space from 828 to
     # 2,467.
     lines = _page_lines([(w["x"], w["y"], w["w"], w["h"]) for w in kept])
-    for w, line in [(w, ln) for w, ln in zip(kept, lines, strict=True)
-                    if normalize_ok(w["t"])]:
+    # A refused token still has ink. Two kept words either side of one are
+    # not a single stroke: `render._runs` would group them, `_halo` would
+    # restore the bounding box of both, and the chip cropped from the page
+    # carries whatever stood between them. Measured on a fixture whose poem
+    # read "in and", the published image read "in 1965 and".
+    #
+    # So the gap is measured on every box, which is what stops a hole
+    # reading as a column, and the id is broken where a refusal falls
+    # between survivors, which is what keeps the run honest. The run count
+    # `max_runs` charges then matches the chips the page shows.
+    for w, line in _after_refusals(kept, lines):
         words.append(Word(
             text=w["t"],
             # Boxes are reported against the page, the capture starts at the
@@ -573,7 +606,17 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             line=line,
         ))
         sections.append(w.get("sec", 0))
-    return Read(words, str(png), title, sections) if words else None
+    if not words:
+        # The last silent exit in this function. `normalize_ok` wants an
+        # ASCII letter, so a Cyrillic, Greek or CJK page loses every word
+        # here, and a page that is mostly numerals goes the same way. The
+        # caller cannot tell that from a browser failure, so it pays for a
+        # refetch and a full OCR pass that will fail for the same reason.
+        if log:
+            log(f"none of the {len(kept)} words read can be counted for a "
+                f"form, so there is no pool")
+        return None
+    return Read(words, str(png), title, sections)
 
 
 # Mozilla Readability used to run here, fetched from a CDN, to mark the

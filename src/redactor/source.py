@@ -276,21 +276,37 @@ def words_from_tsv(tsv: str, min_conf: float = MIN_CONF) -> list[Word]:
         raise ValueError(f"not a Tesseract TSV header, missing "
                          f"{sorted(missing)}: {reader.fieldnames}")
 
-    words = []
+    # A row dropped after Tesseract saw glyphs there is still ink on the
+    # page, so the words either side of it are not one brush stroke. The
+    # line id breaks at one, the way `dom` breaks its own. Without that,
+    # `render._runs` joins them, `_halo` restores the bounding box of both,
+    # and the chip cropped from the page carries the refused word: a poem
+    # reading "in and" published an image reading "in 1965 and". An empty
+    # cell is not ink and does not break anything.
+    words, bump, dropped = [], 0, False
     for row in reader:
         text = (row.get("text") or "").strip()
-        if not text or not normalize_ok(text):
+        if not text:
+            continue
+        if not normalize_ok(text):
+            dropped = True
             continue
         try:
             conf = float(row["conf"])
         except (KeyError, ValueError):
+            dropped = True
             continue
         if conf < min_conf:
+            dropped = True
             continue
+        if dropped:
+            bump += 1
+            dropped = False
         words.append(Word(
             text=text,
             left=int(row["left"]), top=int(row["top"]),
             width=int(row["width"]), height=int(row["height"]),
-            line=f"{row['block_num']}-{row['par_num']}-{row['line_num']}",
+            line=f"{row['block_num']}-{row['par_num']}-"
+                 f"{row['line_num']}.{bump}",
         ))
     return words

@@ -1874,6 +1874,83 @@ class TestTheSeedReachesTheCli:
         assert len(seen) > 1, "the seed changes nothing, so it is not read"
 
 
+class TestAPoollessPageSaysSo:
+    """The last silent exit in `read`.
+
+    `normalize_ok` wants an ASCII letter, so a Cyrillic, Greek or CJK page
+    loses every word after the screenshot has been taken, and a page that
+    is mostly numerals goes the same way. Returning None without a word
+    makes that indistinguishable from a browser failure, so the caller
+    pays for a refetch and a full OCR pass that will fail identically.
+    """
+
+    def test_a_page_with_no_countable_word_logs_why(self, monkeypatch,
+                                                    tmp_path):
+        raw = raw_words(["\u041f\u0440\u0438\u0432\u0435\u0442",
+                         "\u043c\u0438\u0440", "\u0441\u043d\u043e\u0432\u0430"])
+        probe = TestReadReportsItsVerdict()
+        got, verdict, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is None, "the fixture must empty the pool"
+        assert verdict.refused is False, "an unreadable page is not a refusal"
+        assert any("counted for a form" in m for m in said), said
+
+    def test_an_ordinary_page_does_not_say_it(self, monkeypatch, tmp_path):
+        raw = raw_words(BODY)
+        probe = TestReadReportsItsVerdict()
+        got, _verdict, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        assert not any("counted for a form" in m for m in said), said
+
+
+class TestRunSeedsTheErase:
+    """The other half of `--seed`, on the path that publishes unattended.
+
+    `cli.main` has a test. `run.main` did not, and nothing imports it except
+    an AST walk over its parser, so dropping the generator it builds left
+    the whole suite green on the reader that actually ships poems.
+    """
+
+    def test_run_hands_erase_page_a_generator_when_seeded(self, monkeypatch,
+                                                          tmp_path):
+        import random as _random
+
+        from redactor import agent, run
+
+        seen = {}
+
+        def fake_erase(url, **kw):
+            seen["rng"] = kw.get("rng")
+
+        monkeypatch.setattr(agent, "erase_page", fake_erase)
+        monkeypatch.setattr(run.rank, "discover", lambda *a, **k: "conn")
+        monkeypatch.setattr(run.agent, "next_job", lambda *a, **k: (
+            "page", [type("J", (), {"url": "u", "section": ""})()]))
+        monkeypatch.setattr(run.agent, "gallery", lambda *a, **k: [])
+        monkeypatch.setattr(run.agent, "forms_in", lambda g: [])
+        run.main(["--seed", "7", "-o", str(tmp_path)])
+        assert isinstance(seen.get("rng"), _random.Random), \
+            "the seeded run drew its candidates unseeded"
+
+    def test_an_unseeded_run_hands_none(self, monkeypatch, tmp_path):
+        """Unattended is the default and must stay a fresh draw, so this
+        pins the other direction rather than only the presence."""
+        from redactor import agent, run
+
+        seen = {}
+
+        def fake_erase(url, **kw):
+            seen["rng"] = kw.get("rng")
+
+        monkeypatch.setattr(agent, "erase_page", fake_erase)
+        monkeypatch.setattr(run.rank, "discover", lambda *a, **k: "conn")
+        monkeypatch.setattr(run.agent, "next_job", lambda *a, **k: (
+            "page", [type("J", (), {"url": "u", "section": ""})()]))
+        monkeypatch.setattr(run.agent, "gallery", lambda *a, **k: [])
+        monkeypatch.setattr(run.agent, "forms_in", lambda g: [])
+        run.main(["-o", str(tmp_path)])
+        assert seen.get("rng", "missing") is None
+
+
 class TestTheExtractorReachesTheAllowlist:
     """The chain this branch exists for, run end to end.
 
@@ -1947,17 +2024,36 @@ class TestTheGateRunsAfterTheGrouping:
             "the gate did not run, so this proves nothing about its order"
         assert "in" in at and "and" in at, "the fixture lost its prose"
 
+        # The grouping half: every word on a visual row shares the base id
+        # that `_page_lines` assigned. A hole read as a column would give
+        # the words after it a different base, which is the bug.
         rows: dict[int, set[str]] = {}
         for w in got.words:
-            rows.setdefault(w.top, set()).add(w.line)
+            rows.setdefault(w.top, set()).add(w.line.split(".")[0])
         assert rows, "no words were positioned"
-        for top, ids in rows.items():
-            assert len(ids) == 1, (
-                f"row at y={top} split into {len(ids)} lines around a "
+        for top, bases in rows.items():
+            assert len(bases) == 1, (
+                f"row at y={top} split into {len(bases)} groups around a "
                 f"dropped token")
-        # Two rows, so the test is not passing because everything landed
-        # on one line regardless.
+        # Two rows, so this is not passing because everything landed on one
+        # line regardless.
         assert len(rows) > 1
+        # And the refusal half: the id does break at the dropped token,
+        # because its ink is still on the page and a run across it would
+        # restore the numeral into the render.
+        #
+        # Positional, not keyed by text. `and` occurs four times in this
+        # prose, so a dict lookup picked an arbitrary one on another row
+        # and the assertion passed under a build with no break at all.
+        texts = [w.text for w in got.words]
+        i = texts.index("wall")
+        assert texts[i + 1:i + 3] == ["in", "and"], \
+            f"the numeral did not drop out of this span: {texts[i:i + 4]}"
+        assert got.words[i + 1].line != got.words[i + 2].line, \
+            "a run may span the dropped numeral"
+        # The pair before it is unbroken, so the break is the refusal
+        # rather than every word getting its own id.
+        assert got.words[i].line == got.words[i + 1].line
 
 
 class TestDigitsNeverReachThePool:
@@ -1966,7 +2062,7 @@ class TestDigitsNeverReachThePool:
     `prosody` strips all but letters before the CMU lookup, so a digit is
     worth nothing: "2026" counted zero and "52-year-old" counted two. A
     published tanka's second line read "grandmother's 52-year-old Christmas"
-    at a counted seven against a spoken eleven.
+    at a counted seven against a spoken ten.
     """
 
     def test_normalize_ok_refuses_a_token_holding_a_digit(self):

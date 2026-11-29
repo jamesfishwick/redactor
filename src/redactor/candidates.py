@@ -277,10 +277,11 @@ class Space:
         # not grow for it: the class each line must end on is fixed before the
         # table is built, and checked when a line completes. Enumerating one
         # table per candidate class is what makes that affordable.
-        # Refused in both directions. Weights without an ask raise below,
-        # and an ask without weights was accepted and inert: the caller got
-        # a uniform draw reported as a weighted one, which is the failure
-        # `_draws_weighted` records from keying on the batch size.
+        # Refused in both directions. An ask without weights was accepted
+        # and inert, so the caller got a uniform draw reported as a
+        # weighted one, which is the failure `_draws_weighted` records from
+        # keying on the batch size. Its sibling, weights without an ask, is
+        # refused in the validation block above.
         if ask and weights is None:
             raise ValueError(
                 f"ask={ask} given with no weights, so the draw would be "

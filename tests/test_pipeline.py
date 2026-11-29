@@ -1203,6 +1203,51 @@ class TestTheConstraintsTheCodeArguesFor:
         assert render._runs([0, 1], one) == [[0, 1]]
 
 
+class TestARunNeverSpansRefusedInk:
+    """A word the pool refuses is still ink, and a run across it restores it.
+
+    `_runs` groups kept indices that are adjacent and share a line, `_halo`
+    takes the bounding box of the group, and `erase` crops that box from the
+    untouched page. So two kept words with a refused word between them
+    publish the refused word. Measured on a fixture whose poem read "in
+    and": the rendered image read "in 1965 and".
+
+    Nothing in this suite could see that. The erase tests use fixtures where
+    every word on the page is in the word list, so ink outside the list was
+    not a case they could construct.
+    """
+
+    def test_two_kept_words_across_a_refusal_are_two_runs(self):
+        """The ids both readers now hand over for that shape.
+
+        `in` and `and` sat either side of a refused `1965` on one visual
+        row, 66 pixels apart. One run means one chip over the whole span,
+        and the numeral is inside it.
+        """
+        from redactor.source import Word
+
+        ws = [Word("in", left=10, top=18, width=24, height=26, line="r0.0"),
+              Word("and", left=100, top=18, width=44, height=26, line="r0.1")]
+        assert ws[0].line != ws[1].line, (
+            "the fixture must separate them, or this asserts nothing")
+        assert render._runs([0, 1], ws) == [[0], [1]], \
+            "the two kept words came back as one run"
+        left, _top, right, _bottom = render._halo([0], ws, pad=7)
+        assert right < 100, (
+            f"the halo for `in` reaches {right}, where the refused word "
+            f"starts at 34 and `and` starts at 100")
+        assert left <= 10
+
+    def test_one_run_requires_one_line(self):
+        """The companion: same line and adjacent is still one run, so the
+        assertion above is about the line id rather than the indices."""
+        from redactor.source import Word
+
+        ws = [Word("in", left=10, top=18, width=24, height=26, line="r0.0"),
+              Word("and", left=40, top=18, width=44, height=26, line="r0.0")]
+        assert render._runs([0, 1], ws) == [[0, 1]]
+
+
 class TestFormsAndMetersAgree:
     """`Space._fits` and `Enumerator._fits` are the same test only while
     every metered form's meter has one part per line.
@@ -1655,7 +1700,30 @@ class TestTsvParsing:
         got = source.words_from_tsv(self.tsv(
             ("first", 10, 99, (1, 1, 1)), ("same", 10, 99, (1, 1, 1)),
             ("other", 30, 99, (2, 3, 4))))
-        assert [w.line for w in got] == ["1-1-1", "1-1-1", "2-3-4"]
+        assert [w.line for w in got] == ["1-1-1.0", "1-1-1.0", "2-3-4.0"]
+
+    def test_a_refused_row_breaks_the_line(self):
+        """The rows this drops are ink Tesseract saw.
+
+        Two kept words either side of one are not a single stroke, so a
+        shared key would have `render._runs` join them and `_halo` restore
+        the bounding box of both, which carries the refused word. A poem
+        reading "in and" published an image reading "in 1965 and" on the
+        other reader before this.
+        """
+        got = source.words_from_tsv(self.tsv(
+            ("in", 10, 99, (1, 1, 1)), ("1965", 30, 99, (1, 1, 1)),
+            ("and", 60, 99, (1, 1, 1))))
+        assert [w.text for w in got] == ["in", "and"], \
+            "the numeral was not refused, so nothing is tested"
+        assert got[0].line != got[1].line
+
+    def test_an_unbroken_row_keeps_one_key(self):
+        """The break is the refusal, not the row."""
+        got = source.words_from_tsv(self.tsv(
+            ("in", 10, 99, (1, 1, 1)), ("the", 30, 99, (1, 1, 1)),
+            ("and", 60, 99, (1, 1, 1))))
+        assert len({w.line for w in got}) == 1
 
     def test_hierarchy_rows_are_dropped(self):
         """Every real page carries these. Tesseract emits one row per page,
