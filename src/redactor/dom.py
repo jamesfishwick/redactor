@@ -660,6 +660,23 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
         if section and len(words) < least and log:
             log(f"section {section!r} gave {len(words)} words")
 
+    # The fallbacks exist for the page the DOM could not read. A page it read
+    # and refused is finished here, before either of them runs, because both
+    # would be a way around the refusal: Steel hands the url to a third party
+    # after the site has declined automated access, and does not defeat a
+    # challenge anyway (measured, its residential proxy returned the same
+    # interstitial), while OCR re-reads the very pixels that were refused.
+    #
+    # Asked once, here, rather than at each stage. Checked per stage, the OCR
+    # copy sat after the work it was meant to avoid, so a refused page still
+    # paid for two Chromium launches and a tesseract run before being
+    # dropped, and sent two more requests to a site that had just refused one.
+    if judged.refused:
+        if log:
+            log("the DOM refused the page as the wrong page, so the readers "
+                "after it are not asked")
+        return None
+
     if words is None or len(words) < least:
         # Steel before OCR, because it returns the page's own words and OCR
         # guesses at them. It fetches from elsewhere, which is what helps: a
@@ -667,17 +684,8 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
         # The markup goes back through the browser above, since an erasure
         # needs a box per word and HTML carries none.
         if log:
-            # A refusal and a thin read both arrive as no words, and saying
-            # "0 words" for both hid which one happened on a page that was
-            # about to be handed to two more readers.
-            log("the DOM refused the page as the wrong page" if judged.refused
-                else f"the DOM gave {0 if words is None else len(words)} words")
-        # Not for a page the DOM refused. Steel does not defeat a challenge
-        # -- measured, its residential proxy returned the same interstitial
-        # -- so the three-minute timeout buys nothing, and handing the url
-        # to a third party after the site has declined automated access is
-        # routing around the refusal rather than reading the page.
-        markup = None if judged.refused else via_steel(url, log=log)
+            log(f"the DOM gave {0 if words is None else len(words)} words")
+        markup = via_steel(url, log=log)
         if markup:
             # A sibling path, because `read` writes its capture over whatever
             # `png` holds. Overwriting before the words are accepted leaves
@@ -721,18 +729,12 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             ocr = source.from_image(shot, pairs=pairs)
             if len(ocr) < least and pairs is not None:
                 ocr = source.from_image(shot)
-            # Two things have to hold here. The DOM already judged these
-            # pixels, and its verdict has to reach this or OCR becomes the
-            # way around it: measured without it, the DOM refused a 198-word
-            # consent wall and OCR published it eleven lines later, which is
-            # the incident CHALLENGE exists to prevent reached by another
-            # door. And `consent` is always on, because it means "these
-            # words were not furniture-filtered" and OCR has no filter to
-            # apply: it reads the screenshot, overlay and all. Keyed to the
-            # DOM's own verdict instead, a correctly filtered thin read let
-            # OCR publish 400 words of the wall the DOM had just excluded.
-            if judged.refused or is_challenge([w.text for w in ocr],
-                                              consent=True):
+            # `consent` is always on here, because it means "these words
+            # were not furniture-filtered" and OCR has no filter to apply:
+            # it reads the screenshot, overlay and all. Keyed to the DOM's
+            # own verdict instead, a correctly filtered thin read let OCR
+            # publish 400 words of the wall the DOM had just excluded.
+            if is_challenge([w.text for w in ocr], consent=True):
                 return None
             if words is None or len(ocr) > len(words):
                 words = ocr

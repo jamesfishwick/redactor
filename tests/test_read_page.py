@@ -687,10 +687,19 @@ class TestOcrCannotUndoARefusal:
 
     def test_a_page_the_dom_refused_is_not_published_by_ocr(
             self, readers, tmp_path):
+        # Ordinary prose from OCR, carrying no wall or challenge wording, so
+        # the refusal is the only thing that can refuse it. Given the wall
+        # text instead, this passed with the refusal deleted, because the
+        # consent list caught it: coverage that reads as coverage and holds
+        # nothing. OCR of an interstitial under a site's own masthead is the
+        # real shape of the leak.
         readers["dom"] = None
         readers["refused"] = True
-        readers["ocr"] = [Word(t) for t in WALL * 20]
+        readers["ocr"] = [Word(t) for t in BODY * 30]
         assert len(readers["ocr"]) >= 120, "must clear `least` to be a leak"
+        assert not dom.is_challenge([w.text for w in readers["ocr"]],
+                                    consent=True), \
+            "these words must be publishable, or the refusal is not what fails"
         assert dom.read_page("u", tmp_path / "p.png", least=120) is None
 
     def test_a_page_the_dom_could_not_read_is_still_read_by_ocr(

@@ -6,11 +6,14 @@ Sprite. Nothing in the repo noticed. Stubbing is the fix but not the guard: a
 stub that goes missing takes the isolation with it and leaves the suite green,
 which is how that regression arrived in the first place.
 
-Two guards, because one reader goes out through a socket and the other goes
-out through a process. Taking the binaries away instead is not enough on its
-own: `read_page` wraps its OCR stage in a broad `except`, so a browser that
-will not launch is swallowed there and the test still passes. Refusing the
-spawn here names the test that tried, which a missing binary cannot do.
+Two guards. One refuses a connection off this machine, the other refuses to
+spawn a program that is not on a short list. The second is what covers a
+child process, whose sockets the first cannot see at all.
+
+Taking the binaries away instead is not enough on its own: `read_page` wraps
+its OCR stage in a broad `except`, so a browser that will not launch is
+swallowed there and the test still passes. Refusing the spawn here names the
+test that tried, which a missing binary cannot do.
 
 Both are mutation-tested: dropping any one stub from the fixtures that feed
 `read_page` fails the suite with the guard's own message. That is the
@@ -74,22 +77,16 @@ def no_outbound_sockets(monkeypatch, request):
 
 _POPEN = subprocess.Popen
 
-# What a test has no business launching. ImageMagick is absent on purpose:
-# the render tests drive `magick` over local files and that is their subject.
+# An allowlist, because a denylist of reader binaries only guards the readers
+# that exist today. Measured: a test running `python3 -c "socket.create_
+# connection(...)"` reached the network and the suite reported one pass, since
+# the socket guard above is in-process and cannot see a child's sockets.
 #
-# Matched as a substring, because the executable a browser is installed as
-# varies by platform and by install: `find_chrome` returns
-# "Google Chrome" here, with a space, which an exact list of hyphenated
-# names missed and let the launch through.
-BROWSERS = ("chrome", "chromium", "headless_shell", "firefox", "webkit",
-            "msedge", "safari")
-# `node` because Playwright reaches the browser through its driver process,
-# so refusing the browser's own name alone would miss it.
-LAUNCHERS = frozenset({"node", "tesseract"})
-
-
-def _off_limits(name: str) -> bool:
-    return name in LAUNCHERS or any(b in name for b in BROWSERS)
+# Measured by instrumenting Popen across a full run, the suite spawns exactly
+# one program. The render tests drive ImageMagick over local files, which is
+# their subject. Anything else wanting to run is a decision, so it belongs
+# here deliberately rather than arriving with a reader.
+MAY_SPAWN = frozenset({"magick"})
 
 
 def _program(args) -> str:
@@ -108,19 +105,20 @@ def _program(args) -> str:
 
 
 @pytest.fixture(autouse=True)
-def no_browser_or_ocr(monkeypatch, request):
-    """Refuse to launch a reader, naming the test that asked for one."""
+def no_subprocess_readers(monkeypatch, request):
+    """Refuse an unlisted spawn, naming the test that asked for one."""
     if request.node.get_closest_marker("allow_network"):
         return
 
     def guard(args, *rest, **kwargs):
         name = _program(args)
-        if _off_limits(name):
+        if name not in MAY_SPAWN:
             raise EscapedTheSuite(
                 f"{request.node.nodeid} tried to launch {name!r}. Reading a "
                 f"real page is not this suite's job: stub the reader it "
                 f"reached for. Every reader `read_page` falls through to "
-                f"needs one, not only the first."
+                f"needs one, not only the first. If this program really has "
+                f"to run, add it to MAY_SPAWN and say why."
             )
         return _POPEN(args, *rest, **kwargs)
 
