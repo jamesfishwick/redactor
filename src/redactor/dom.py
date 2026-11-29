@@ -28,6 +28,11 @@ EXTRACT = r"""() => {
   // so the landmark elements alone do not catch them. They read as body text
   // and then turn up in the poem: one page erased down to its own cookie
   // banner, which is the page's lawyers rather than the page.
+  // A blocklist only catches the furniture somebody has already seen. A BBC
+  // article's share row sits inside the article element and matches none of
+  // these, so "Share Save Add" reached a poem. Readability already computed
+  // the article's text and does not include it, so the list below is the
+  // coarse pass and `window.__redactorRead` is the fine one.
   const CHROME = [
     'nav', 'header', 'footer', 'aside', 'form',
     '[role=navigation]', '[role=banner]', '[role=contentinfo]',
@@ -55,7 +60,18 @@ EXTRACT = r"""() => {
     if (style.visibility === 'hidden' || style.display === 'none') continue;
     const marked = document.querySelector('[data-redactor-article]');
     const outside = marked && !parent.closest('[data-redactor-article]');
-    const furniture = outside || !!parent.closest(CHROME);
+    // Readability's own text, as an allowlist over whole text nodes. Matching
+    // it back token by token loses alignment on the first common word, which
+    // is why the article is located by node identity above. Asking whether a
+    // node's entire string occurs in that text is a different question and it
+    // holds: a share button is its own node reading "Share", and "Share" is
+    // absent from the article Readability parsed. On the page that produced
+    // the comment above this cut 571 words to 470, dropping the share row,
+    // the timestamps and the related-article headlines.
+    const read = window.__redactorRead;
+    const nodeText = node.nodeValue.replace(/\s+/g, ' ').trim();
+    const offArticle = read ? !read.includes(nodeText) : false;
+    const furniture = outside || offArticle || !!parent.closest(CHROME);
     const re = /\S+/g;
     let match;
     while ((match = re.exec(node.nodeValue))) {
@@ -270,6 +286,10 @@ MARK_ARTICLE = r"""() => {
   // Never let it climb to the whole document, which would mark everything.
   if (!box || box === document.body || box === document.documentElement) return false;
   box.setAttribute('data-redactor-article', '1');
+  // Kept for EXTRACT, which uses it to drop furniture nested inside the box.
+  // Set only on success, so a page Readability cannot parse leaves it unset
+  // and the extraction falls back to the blocklist alone.
+  window.__redactorRead = text;
   return true;
 }"""
 

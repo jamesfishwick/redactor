@@ -436,3 +436,98 @@ class TestGalleryHeaderIsNotDuplicated:
     def test_an_empty_gallery_keeps_one_header(self, monkeypatch):
         out = self._published("# Gallery\n\nsomething\n\n", monkeypatch)
         assert out.count("# Gallery") == 1
+
+
+class TestFurnitureInsideTheArticle:
+    """The blocklist only catches furniture somebody already met.
+
+    A BBC article's share row sits inside the article element and matches none
+    of the CHROME selectors, so `Share Save Add I don't know how long,` came
+    back as a tetrameter and was very nearly published. Readability had
+    already parsed the article and its text contains none of those three
+    words, so the fix is to use that text as an allowlist over whole nodes.
+    """
+
+    def _run(self, html):
+        """Extract from a page built here, with Readability loaded."""
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100, "height": 2000})
+                page.set_content(html)
+                page.add_script_tag(url=dom.READABILITY_CDN)
+                page.evaluate(dom.MARK_ARTICLE)
+                raw = page.evaluate(dom.EXTRACT)
+            finally:
+                browser.close()
+        return [w["t"] for w in raw if not w["chrome"]]
+
+    def test_a_node_outside_the_parsed_article_is_furniture(self):
+        """The allowlist, tested on its own rather than through Readability.
+
+        An earlier version of this test built a page and hoped Readability
+        would call the toolbar furniture. It did not, so the test passed on
+        code that was wrong and proved nothing about the condition. What is
+        mine to pin is that EXTRACT honours the text it is given, so the text
+        is given here.
+        """
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        prose = ("Daphne Townsend would make her Christmas pudding every "
+                 "autumn and hang it in the pantry until the following winter.")
+        html = f"""<!doctype html><html><body><div id="main">
+            <div class="toolbar"><span>Share</span><span>Save</span></div>
+            <p>{prose}</p>
+          </div></body></html>"""
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100, "height": 2000})
+                page.set_content(html)
+                # The article as an extractor reported it, with the toolbar
+                # absent. No marked ancestor, so this is the only thing that
+                # can tell the toolbar from the prose.
+                page.evaluate("t => { window.__redactorRead = t; }", prose)
+                raw = page.evaluate(dom.EXTRACT)
+            finally:
+                browser.close()
+        kept = [w["t"] for w in raw if not w["chrome"]]
+        assert "pudding" in kept, "the prose was dropped with the furniture"
+        for word in ("Share", "Save"):
+            assert word not in kept, (
+                f"{word!r} survived as body text, so a share row reads as prose")
+
+    def test_a_page_the_extractor_refused_keeps_its_words(self):
+        """The allowlist is set only where the parse succeeded, so a page it
+        refuses falls back to the selector list instead of coming back empty.
+        One already-published source reads as two words on the DOM path and is
+        carried by the OCR fallback, so an empty answer here would be worse
+        than a coarse one."""
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        html = ("<!doctype html><html><body><table><tr><td>Neysa McMein "
+                "painted covers</td></tr></table></body></html>")
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100, "height": 2000})
+                page.set_content(html)
+                raw = page.evaluate(dom.EXTRACT)   # __redactorRead never set
+            finally:
+                browser.close()
+        kept = [w["t"] for w in raw if not w["chrome"]]
+        assert "Neysa" in kept, "a page the extractor refused lost its words"
