@@ -45,6 +45,30 @@ EXTRACT = r"""() => {
     '[class*=paywall i]', '[class*=modal i]', '[class*=popup i]',
     '[class*=banner i]', '[class*=notice i]',
   ].join(',');
+  // A control is not prose. Its label reads like a word and behaves like a
+  // word, so the allowlist can vouch for it when the article happens to use
+  // the same word: a BBC share row put "Save" into the pool from inside a
+  // <button aria-label="Save">. No page writes its article inside a button.
+  const CONTROL = 'button,select,option,label,summary,[role=button],[role=tab]';
+  // Hosts a "follow us" trailer links to. The trailer sits in an ordinary
+  // <p> inside the article, matches no furniture selector, and an article
+  // extractor run over the rendered DOM keeps it, so nothing else sees it.
+  // Two or more of these in one block is a social row rather than a
+  // sentence that happens to name a website.
+  const SOCIAL = ['facebook.', 'twitter.', '//x.com', 'instagram.', 'tiktok.',
+                  'youtube.', 'youtu.be', 'linkedin.', 'whatsapp.', 'wa.me',
+                  'threads.net', 'bsky.app', 'reddit.', 'pinterest.',
+                  'snapchat.', 't.me/', 'mastodon', 'tumblr.'];
+  const socialRow = (el) => {
+    const block = el.closest('p,li,figcaption,footer,div');
+    if (!block) return false;
+    const hit = new Set();
+    for (const a of block.querySelectorAll('a[href]')) {
+      const h = a.getAttribute('href').toLowerCase();
+      for (const s of SOCIAL) if (h.includes(s)) hit.add(s);
+    }
+    return hit.size >= 2;
+  };
   const out = [];
   const HEADING = new Set(['H1','H2','H3','H4','H5','H6']);
   let section = 0;
@@ -83,7 +107,8 @@ EXTRACT = r"""() => {
       const edge = '[^\\p{L}\\p{N}]';
       offArticle = !new RegExp(`(^|${edge})${lit}(${edge}|$)`, 'iu').test(read);
     }
-    const furniture = !!parent.closest(CHROME);
+    const furniture = !!parent.closest(CHROME) || !!parent.closest(CONTROL)
+                      || socialRow(parent);
     const re = /\S+/g;
     let match;
     while ((match = re.exec(node.nodeValue))) {

@@ -250,6 +250,71 @@ class TestSpelledInitialisms:
         assert sum(syllables(w) for w in line) == 11
 
 
+class TestControlsAndSocialRows:
+    """Furniture an extractor vouches for.
+
+    Both reached a pool on a live BBC article. The allowlist could not
+    refuse either: `Save` is a word the page also uses, and the follow
+    trailer is an ordinary paragraph that an extractor run over the
+    rendered DOM keeps, though the same extractor run over the raw HTML
+    drops it.
+    """
+
+    def _chrome(self, html):
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100,
+                                                  "height": 2000})
+                page.set_content(html)
+                raw = page.evaluate(dom.EXTRACT)
+            finally:
+                browser.close()
+        return {w["t"]: w["chrome"] for w in raw}
+
+    def test_a_button_label_is_not_prose(self):
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<button aria-label='Save'><span>Save</span></button>"
+            "<p>Daphne saved the pudding for the winter.</p>"
+            "</article></body></html>")
+        assert "Save" in got, "the fixture never produced the button label"
+        assert got["Save"], "a button label reached the pool"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    def test_a_follow_row_is_furniture(self):
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<p>Follow BBC Gloucestershire on "
+            "<a href='https://www.facebook.com/bbcglos'>Facebook</a>, "
+            "<a href='https://x.com/bbcglos'>X</a> and "
+            "<a href='https://www.instagram.com/bbcglos'>Instagram</a>.</p>"
+            "</article></body></html>")
+        for word in ("Follow", "Facebook", "Instagram"):
+            assert got.get(word), f"{word!r} reached the pool"
+        assert not got["steamed"], "the article prose was called furniture"
+
+    def test_one_social_link_in_a_sentence_is_not_a_row(self):
+        """A paragraph may name a website without being a share bar. The
+        rule wants two distinct platforms, so prose survives."""
+        got = self._chrome(
+            "<!doctype html><html><body><article><p>"
+            "She posted the recipe to "
+            "<a href='https://www.facebook.com/groups/puddings'>a group</a> "
+            "and forgot about it until the winter came round again."
+            "</p></article></body></html>")
+        assert "recipe" in got, "the fixture never produced the prose"
+        assert not got["recipe"]
+        assert not got["winter"]
+
+
 class TestTheWholeArticleIsRead:
     """The read returns the article, not a sample of it.
 
