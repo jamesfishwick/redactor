@@ -7,6 +7,17 @@ The agent writes this file. It was pruned once by hand, after the reader
 learned to skip page furniture: several early entries had erased a cookie
 banner or a nav bar rather than an article.
 
+## 2026-11-29-203037
+
+```
+a pair of pliers from the trip,
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-203037/erasure.png)
+
+tetrameter, from <https://archive.is/m2e7W>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-203037)
+
+---
 ## 2026-11-29-150224
 
 ```
