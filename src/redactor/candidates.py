@@ -184,8 +184,14 @@ class Space:
     # Copyright Act is 72,731 words in one page, which is roughly 20 million
     # cells before a single sample is drawn, and each sample then walks every
     # word. A cap is a real limit on what a page can be, so it is set where
-    # choice stops mattering rather than where memory runs out: 15,000 words
+    # choice stops mattering and not where memory runs out: 15,000 words
     # already admit erasures in the hundreds of millions.
+    #
+    # Weighting did not change that, because only one table is ever resident.
+    # The integer one is released before the float one is built, so a
+    # 1,248-word haiku space of 239,808 cells peaks at 4.3 MB. Freeing it
+    # afterwards left both alive while the second finished and peaked at 8.3,
+    # which would have made this cap a memory figure after all.
     MAX_WORDS = 15000
 
     def __init__(self, words, form, max_runs: int = 2, meter: str | None = None,
@@ -410,13 +416,15 @@ class Space:
             return []
         if self._draws_weighted():
             if self._wtable is None:
-                self._wtable = self._build(self.weights)
-                # Nothing reads the integer table once this space draws
-                # weighted: the count is already cached, and the choice of
-                # table cannot change for a given space. Holding both doubled
-                # what a rung costs, against a word cap that was measured
-                # against one table.
+                # Released before the weighted table is built, not after.
+                # Nothing reads the integer one once this space draws weighted:
+                # `_draws_weighted` has already cached the count and the choice
+                # of table cannot change for a given space. Freeing it
+                # afterwards left both alive at the moment the second finished,
+                # so the steady state halved and the peak did not move, which
+                # is the figure MAX_WORDS was calibrated against.
                 self._table = None
+                self._wtable = self._build(self.weights)
             t = self._wtable
         else:
             t = self._table

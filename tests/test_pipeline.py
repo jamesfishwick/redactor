@@ -2300,3 +2300,46 @@ class TestTheRhymedDrawIsReached:
         assert drew, "the rhymed rung drew from an unweighted space"
         assert all(a and a > 0 for a in drew), drew
         assert isinstance(Space(words[:10], (5, 3, 5), max_runs=1).count(), int)
+
+
+class TestPeakHoldsOneTable:
+    def test_the_integer_table_goes_before_the_weighted_one_arrives(self):
+        """Releasing it afterwards left both alive at the moment the second
+        finished, so the steady state halved and the peak did not move. On a
+        1,248-word haiku space of 239,808 cells that is 8.3 MB against 4.3.
+
+        Ordering is the whole fix, so this asserts the order and not the bytes:
+        a memory figure measured in a test is a flake on another machine.
+        """
+        import random
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        text = ("the harpoon flew across the open water and the whale turned "
+                "slowly under a pale sky while every sailor held his breath ")
+        words = [Word(t) for t in (text * 6).split()]
+        w = weigh.weights(words)
+        space = Space(words, FORMS["haiku"], max_runs=2, weights=w, ask=1)
+        space.count()
+        assert space._table is not None, "the fixture never built the int table"
+
+        # Record what `_table` held at the moment the weighted build started.
+        seen = []
+        real = space._build
+
+        def watched(weights=None):
+            seen.append(space._table)
+            return real(weights)
+
+        space._build = watched
+        try:
+            space.sample(3, random.Random(1))
+        finally:
+            space._build = real
+        assert seen, "the weighted table was never built"
+        assert seen[0] is None, (
+            "the integer table was still resident when the weighted build "
+            "began, so peak holds both")
