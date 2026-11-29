@@ -25,7 +25,7 @@ def words(n: int, tag: str = "w"):
 def readers(monkeypatch, tmp_path):
     """Both readers stubbed, each returning a count the test chooses."""
     state = {"dom": None, "ocr": [], "steel": None, "refused": False,
-             "rescued": False, "ocr_png": tmp_path / "ocr.png"}
+             "ocr_png": tmp_path / "ocr.png"}
 
     def fake_read(url, png, **kw):
         # The real `read` reports through the verdict before it returns, and
@@ -34,7 +34,6 @@ def readers(monkeypatch, tmp_path):
         got = kw.get("verdict")
         if got is not None:
             got.refused = state["refused"]
-            got.rescued = state["rescued"]
         if state["dom"] is None:
             return None
         return dom.Read(state["dom"], str(png), "title", [])
@@ -706,21 +705,23 @@ class TestOcrCannotUndoARefusal:
         got = dom.read_page("u", tmp_path / "p.png", least=120)
         assert got is not None and len(got[0]) == 200
 
-    def test_an_unverified_read_makes_ocr_apply_the_consent_test(
+    def test_ocr_gets_the_consent_test_after_a_verified_read_too(
             self, readers, tmp_path):
-        # Words kept past the furniture filter are unverified, so the second
-        # reader has to judge them against the wider list.
+        # Keyed to the DOM's verdict instead, this published. The DOM can
+        # filter an overlay correctly, keep a few real body words, and
+        # report nothing wrong -- and OCR then reads the overlay off the
+        # screenshot, because OCR has no furniture filter to apply.
         readers["dom"] = words(5, "d")
-        readers["rescued"] = True
+        readers["refused"] = False
         readers["ocr"] = [Word(t) for t in WALL * 20]
         assert dom.read_page("u", tmp_path / "p.png", least=120) is None
 
-    def test_the_same_words_pass_when_the_read_was_verified(
-            self, readers, tmp_path):
+    def test_a_page_with_no_wall_in_it_still_reads(self, readers, tmp_path):
+        # The counterpart, so "refuse everything" cannot pass for a fix.
         readers["dom"] = words(5, "d")
-        readers["rescued"] = False
-        readers["ocr"] = [Word(t) for t in WALL * 20]
-        assert dom.read_page("u", tmp_path / "p.png", least=120) is not None
+        readers["ocr"] = [Word(t) for t in BODY * 30]
+        got = dom.read_page("u", tmp_path / "p.png", least=120)
+        assert got is not None and len(got[0]) == len(BODY) * 30
 
     def test_the_log_tells_a_refusal_from_a_thin_read(self, readers, tmp_path):
         readers["dom"] = None
@@ -911,10 +912,10 @@ class TestReadReportsItsVerdict:
     def test_an_ordinary_page_is_neither_refused_nor_unverified(
             self, monkeypatch, tmp_path):
         raw = raw_words(BODY)
-        got, verdict, _ = self._read(monkeypatch, tmp_path, raw)
+        got, verdict, said = self._read(monkeypatch, tmp_path, raw)
         assert got is not None
         assert verdict.refused is False
-        assert verdict.rescued is False
+        assert not any("unverified" in m for m in said)
 
     def test_a_bot_challenge_is_recorded_as_refused(
             self, monkeypatch, tmp_path):
@@ -932,20 +933,106 @@ class TestReadReportsItsVerdict:
         assert got is None
         assert verdict.refused is False
 
-    def test_a_wall_kept_past_the_filter_is_both(self, monkeypatch, tmp_path):
+    def test_a_wall_kept_past_the_filter_is_refused(
+            self, monkeypatch, tmp_path):
         raw = raw_words(WALL, chrome=True)
         got, verdict, said = self._read(monkeypatch, tmp_path, raw)
         assert got is None
-        assert verdict.rescued is True
         assert verdict.refused is True
-        assert any("kept unverified" in m for m in said)
+        # And it does not announce them as kept on the way out. The line
+        # said the words were kept unverified, and the next decision threw
+        # them away.
+        assert not any("kept unverified" in m for m in said)
+        assert any("the wrong page" in m for m in said)
 
     def test_a_body_the_filter_over_reached_on_is_unverified_not_refused(
             self, monkeypatch, tmp_path):
         # The album page: a content wrapper classed `banner` swallowed all
         # 261 words. They are kept, and marked for the next reader.
         raw = raw_words(BODY, chrome=True)
-        got, verdict, _ = self._read(monkeypatch, tmp_path, raw)
+        got, verdict, said = self._read(monkeypatch, tmp_path, raw)
         assert got is not None
-        assert verdict.rescued is True
         assert verdict.refused is False
+        # Said only now that the words really are kept.
+        assert any("kept unverified" in m for m in said)
+
+
+class TestTheChallengeListMatchesTheRealWording:
+    def test_a_cloudflare_interstitial_is_caught(self):
+        # The list held "verify you are human" and the page says "Verifying
+        # you are human", so the phrase this guard was written for matched
+        # nothing. The stub in `test_a_challenge_page_is_refused` hid it.
+        assert dom.is_challenge(INTERSTITIAL)
+
+    def test_that_phrase_carries_it_on_its_own(self):
+        # Without this, the test above passes on "just a moment", which the
+        # same fixture happens to contain, and the broken phrase stays
+        # broken. Measured: it did.
+        assert dom.is_challenge(
+            ["Verifying", "you", "are", "human", "before", "continuing"])
+
+
+class TestTheTwoListsGetDifferentWindows:
+    def test_a_wall_under_a_masthead_is_still_caught(self):
+        # Judged on the opening words, eighty words of site furniture ahead
+        # of the wall hid every phrase in it. The measured incident was 198
+        # words, so this is not a corner.
+        assert dom.is_challenge(["lorem"] * 80 + WALL, consent=True)
+
+    def test_an_interstitial_phrase_deep_in_a_body_is_not_a_refusal(self):
+        # Why the narrow window stays for CHALLENGE: it holds ordinary
+        # English, and a page is allowed to say "just a moment" in earnest.
+        assert not dom.is_challenge(["word"] * 100 + ["just", "a", "moment"])
+
+    def test_an_interstitial_still_counts_at_the_top(self):
+        assert dom.is_challenge(["just", "a", "moment"] + ["word"] * 100)
+
+
+class TestAHiddenBaseDoesNotCount:
+    """A `<base ` that no parser will read must not suppress injection."""
+
+    @pytest.mark.parametrize("hiding", [
+        "<script>document.write('<base href=\"x\">');</script>",
+        "<template><base href=\"x\"></template>",
+        "<style>/* <base href=\"x\"> */</style>",
+        "<!-- <base href=\"x\"> -->",
+        "<script>var s = '<base href=\"x\">';",   # never closed
+    ])
+    def test_the_real_tag_still_goes_in(self, hiding):
+        # Skipping injection leaves the capture rendering unstyled against
+        # about:blank, and nothing errors: the poem looks right over an
+        # image that is not the page. Steel returns third-party markup.
+        from redactor.dom import _based
+        out = _based(f"<!DOCTYPE html><html><head>{hiding}</head>"
+                     "<body>x</body></html>", "https://e.com/")
+        assert '<base href="https://e.com/">' in out
+
+
+class TestSteelIsNotAskedToRouteAroundARefusal:
+    def test_a_refused_page_is_not_handed_to_a_third_party(
+            self, readers, tmp_path, monkeypatch):
+        # A site declining automated access is still declining it, and the
+        # measurement in `via_steel`'s docstring says the proxy returns the
+        # same interstitial. The call costs up to STEEL_TIMEOUT seconds.
+        asked = []
+        monkeypatch.setattr(dom, "via_steel",
+                            lambda url, log=None: asked.append(url))
+        readers["dom"] = None
+        readers["refused"] = True
+        readers["ocr"] = []
+        assert dom.read_page("u", tmp_path / "p.png", least=120) is None
+        assert asked == []
+
+    def test_a_page_the_dom_could_not_read_is_still_handed_over(
+            self, readers, tmp_path, monkeypatch):
+        asked = []
+
+        def steel(url, log=None):
+            asked.append(url)
+
+        monkeypatch.setattr(dom, "via_steel", steel)
+        readers["dom"] = None
+        readers["refused"] = False
+        readers["ocr"] = []
+        dom.read_page("u", tmp_path / "p.png", least=120)
+        assert asked == ["u"], "this is the case Steel exists for"

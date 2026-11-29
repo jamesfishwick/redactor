@@ -127,12 +127,8 @@ class Verdict:
     around the page the DOM refused, which is the same pixels read by a
     worse tool.
 
-    `rescued` says the words came back unverified, every one of them having
-    matched the furniture filter, so a second reader has to apply the
-    stricter consent test rather than the bare bot-challenge one.
     """
 
-    rescued: bool = False
     refused: bool = False
 
 
@@ -146,7 +142,10 @@ CHALLENGE = (
     "performing security verification",
     "checking your browser",
     "enable javascript and cookies",
-    "verify you are human",
+    # "you are", not "verify you are": the interstitial says
+    # "Verifying you are human", so the longer phrase matched
+    # neither that nor "verify that you are human".
+    "you are human",
     "just a moment",
     "access denied",
     "request blocked",
@@ -159,8 +158,11 @@ CHALLENGE = (
 # through. These are kept apart from CHALLENGE because they are collocations
 # rather than interstitial boilerplate: an article about privacy law says
 # "legitimate interest" and a finance page says "manage options", and judged
-# against every read they refused ordinary prose. They apply only where the
-# furniture filter was bypassed, which is the only place the exposure exists.
+# against every read they refused ordinary prose. They apply wherever the
+# words reaching this were not furniture-filtered, which is the rescue branch
+# in `_choose` and every OCR read: OCR reads the screenshot, so it takes the
+# nav, the footer and any overlay along with the page whatever the DOM
+# decided about them.
 CONSENT = (
     "we and our partners",
     "manage options",
@@ -172,10 +174,23 @@ CONSENT = (
 
 
 def is_challenge(words, consent: bool = False) -> bool:
-    """Is this the wrong page? `consent` widens it to consent-wall wording."""
-    text = " ".join(getattr(w, "text", w) for w in words[:80]).lower()
-    phrases = CHALLENGE + CONSENT if consent else CHALLENGE
-    return any(phrase in text for phrase in phrases)
+    """Is this the wrong page? `consent` widens it to consent-wall wording.
+
+    The two lists get different windows. An interstitial puts its phrase
+    first, so CHALLENGE is judged on the opening words, and it has to be:
+    the list holds ordinary English, and a body that says "just a moment" in
+    earnest should not lose its page. A consent wall sits under the site's
+    own masthead, so there is no such window to use. Measured, with the
+    window applied to both: eighty words of filler ahead of a wall hid every
+    phrase in it.
+    """
+    lower = [str(getattr(w, "text", w)).lower() for w in words]
+    if any(phrase in " ".join(lower[:80]) for phrase in CHALLENGE):
+        return True
+    if not consent:
+        return False
+    whole = " ".join(lower)
+    return any(phrase in whole for phrase in CONSENT)
 
 
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
@@ -236,18 +251,6 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             raw = page.evaluate(EXTRACT)
             title = page.title()
             kept, rescued = _choose(raw, body_only, section, rng)
-            if verdict is not None:
-                verdict.rescued = rescued
-            if rescued and log:
-                log(f"every one of {len(raw)} words matched the furniture "
-                    f"filter, so they are kept unverified; this may be a "
-                    f"consent wall rather than the page")
-            if log and kept and not section and len(kept) < len(raw):
-                # Which part of a long page was drawn, so a reader can ask
-                # for a different one by name instead of guessing why the
-                # poem came from where it did.
-                head = " ".join(w["t"] for w in kept[:7])
-                log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
             # Asked separately from `not kept`, because the two mean
             # opposite things to a caller holding a second reader: an
             # unreadable page is what OCR is for, and a refused one is what
@@ -262,6 +265,19 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                         if kept else "the page gave no usable words")
                 browser.close()
                 return None
+            # Logged after the refusal, not before it. Announcing words as
+            # kept and then discarding them two lines later described a read
+            # that did not happen.
+            if rescued and log:
+                log(f"every one of {len(raw)} words matched the furniture "
+                    f"filter, so they are kept unverified; this may be a "
+                    f"consent wall rather than the page")
+            if log and not section and len(kept) < len(raw):
+                # Which part of a long page was drawn, so a reader can ask
+                # for a different one by name instead of guessing why the
+                # poem came from where it did.
+                head = " ".join(w["t"] for w in kept[:7])
+                log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
             clip = _clip(kept, width)
             page.screenshot(path=str(png), full_page=True, clip=clip)
         except Exception:  # noqa: BLE001 - a browser fails unpredictably
@@ -357,9 +373,9 @@ def _choose(raw, body_only: bool, section: str, rng=None):
         # It can also be a page that genuinely is nothing but furniture, and
         # nothing here can tell the two apart, because a consent wall and a
         # body inside a banner-classed div match the same selectors. So the
-        # words are kept and the caller is told they are unverified. The
-        # phrases a consent wall uses are in CHALLENGE, which is a real guard
-        # and not a complete one.
+        # words are kept and the caller is told they are unverified, which
+        # is what puts CONSENT in front of them. That is a real guard and
+        # not a complete one: it is a list of six collocations.
         pool = list(raw)
         rescued = True
     if not pool:
@@ -508,12 +524,22 @@ def _based(html: str, url: str) -> str:
     # still offsets into the real markup. Searching the stripped copy for the
     # base and the raw one for the head put the tag inside a comment, which
     # left the page with no base at all.
-    # The second alternative catches a comment with no closing marker, which
-    # a browser treats as running to the end of the document. Without it
-    # nothing was blanked, `<head>` was found inside the comment, and the
-    # base tag went somewhere nothing would ever read it.
-    bare = _re.sub(r"<!--.*?-->|<!--.*", lambda m: " " * len(m.group()), html,
-                   flags=_re.DOTALL)
+    # The second alternative of each pair catches a container with no closing
+    # tag, which a browser treats as running to the end of the document.
+    # Without it nothing was blanked, `<head>` was found inside the comment,
+    # and the base tag went somewhere nothing would ever read it.
+    #
+    # Script, style and template content is blanked for the same reason a
+    # comment is: a `<base ` written inside a `document.write` string, or
+    # parked in a template, is not a base tag, and reading it as one skipped
+    # injection and left the capture rendering unstyled against about:blank.
+    # Steel returns third-party markup, so none of this is under our control.
+    hidden = [r"<!--.*?-->", r"<!--.*"]
+    for tag_name in ("script", "style", "template"):
+        hidden += [rf"<{tag_name}\b[^>]*>.*?</{tag_name}\s*>",
+                   rf"<{tag_name}\b[^>]*>.*"]
+    bare = _re.sub("|".join(hidden), lambda m: " " * len(m.group()), html,
+                   flags=_re.DOTALL | _re.IGNORECASE)
     if _re.search(r"<base\s", bare, _re.IGNORECASE):
         return html
     head = _re.search(r"<head[^>]*>", bare, _re.IGNORECASE)
@@ -646,7 +672,12 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             # about to be handed to two more readers.
             log("the DOM refused the page as the wrong page" if judged.refused
                 else f"the DOM gave {0 if words is None else len(words)} words")
-        markup = via_steel(url, log=log)
+        # Not for a page the DOM refused. Steel does not defeat a challenge
+        # -- measured, its residential proxy returned the same interstitial
+        # -- so the three-minute timeout buys nothing, and handing the url
+        # to a third party after the site has declined automated access is
+        # routing around the refusal rather than reading the page.
+        markup = None if judged.refused else via_steel(url, log=log)
         if markup:
             # A sibling path, because `read` writes its capture over whatever
             # `png` holds. Overwriting before the words are accepted leaves
@@ -667,6 +698,12 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
                 # Steel follows its own redirects, so more words can mean a
                 # different document. The poem would still be published
                 # against the url the caller asked for.
+                #
+                # Only reachable with a local title to compare against, so a
+                # page that answers this browser with nothing at all is
+                # still accepted on word count alone. Closing that needs the
+                # final url from the scrape rather than a second title, and
+                # is tracked separately.
                 if log:
                     log(f"steel landed on {again.title!r}, not "
                         f"{got.title!r}, so its read is refused")
@@ -684,15 +721,18 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             ocr = source.from_image(shot, pairs=pairs)
             if len(ocr) < least and pairs is not None:
                 ocr = source.from_image(shot)
-            # The DOM already judged these pixels, and its verdict has to
-            # reach here or OCR becomes the way around it. Measured without
-            # this: the DOM refused a 198-word consent wall and OCR
-            # published it eleven lines later, which is the incident the
-            # CHALLENGE list exists to prevent, reached by another door.
-            # OCR re-reads what the browser rendered, so a refusal there is
-            # a refusal of exactly this text.
+            # Two things have to hold here. The DOM already judged these
+            # pixels, and its verdict has to reach this or OCR becomes the
+            # way around it: measured without it, the DOM refused a 198-word
+            # consent wall and OCR published it eleven lines later, which is
+            # the incident CHALLENGE exists to prevent reached by another
+            # door. And `consent` is always on, because it means "these
+            # words were not furniture-filtered" and OCR has no filter to
+            # apply: it reads the screenshot, overlay and all. Keyed to the
+            # DOM's own verdict instead, a correctly filtered thin read let
+            # OCR publish 400 words of the wall the DOM had just excluded.
             if judged.refused or is_challenge([w.text for w in ocr],
-                                              consent=judged.rescued):
+                                              consent=True):
                 return None
             if words is None or len(ocr) > len(words):
                 words = ocr

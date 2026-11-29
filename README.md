@@ -132,6 +132,18 @@ So the framing is decided separately, and it is the part that keeps the result a
 
 Both styles take `--seed`, and the same seed renders the same page. That holds within one ImageMagick build. The noise generator is free to change between versions, so a seed is not a durable description of a render.
 
+## Reading a page
+
+Three readers, asked in order, and the order is the point.
+
+The browser's own DOM goes first. It knows each word exactly and knows whether that word sits in a nav, a footer or a cookie bar, which is what lets the furniture be dropped before a poem is built out of it. A thin answer falls through to the next reader.
+
+Steel comes second. It is a Sprites connector, so the gateway authenticates by Fly request signature and no key is read or stored, and it fetches from its own machines: one album page that answered this browser with nothing at all gave Steel 1,160 words. The markup still goes back through the browser, because an erasure needs a box per word and HTML carries none. Set `REDACTOR_STEEL_CONNECTION` to pin a connector id; otherwise it is discovered from the gateway, and with none attached this stage says so and is skipped. A read that comes back under a different title is refused, because Steel follows its own redirects and more words can mean a different document published against the url you asked for.
+
+OCR is last, for the page that is an image of text. It reads the screenshot, so unlike the other two it has no idea what is furniture, and everything it returns is judged against the consent-wall wording for that reason.
+
+A page that answers with a bot challenge is refused, and the refusal holds for every reader after it. Steel is not asked, because measured on a Cloudflare interstitial its residential proxy returned the same interstitial, and because a site declining automated access is still declining it. OCR does not re-read the same pixels. The distinction that makes this work is between a page the browser _could not_ read, which is what the fallbacks exist for, and a page it read and refused, which they must not undo.
+
 ## Publishing
 
 `--publish owner/repo` writes the result through the GitHub Sprites connector: the poem, the render, and the provenance to check it. From inside a Sprite the gateway identifies the caller by Fly's request signature, so no token is read, stored or passed.
