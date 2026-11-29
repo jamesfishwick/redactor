@@ -4,6 +4,10 @@ __pycache__/
 out/
 *.png
 !docs/*.png
+# Published erasures are tracked artifacts. The agent writes them
+# through the contents API, which never consults this file, so the
+# rule above only ever bit a publish done from a checkout.
+!erasures/*/erasure.png
 .DS_Store
 .sprite
 .worktrees/
