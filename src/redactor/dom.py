@@ -668,8 +668,6 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     """
     from pathlib import Path
 
-    from . import source
-
     words = shot = None
     # The section is chosen inside the read, not after it. The capture is
     # clipped to whatever was chosen, so asking afterwards would clip to the
@@ -685,13 +683,13 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     # and refused is finished here, before either of them runs, because both
     # would be a way around the refusal: Steel hands the url to a third party
     # after the site has declined automated access, and does not defeat a
-    # challenge anyway (measured, its residential proxy returned the same
-    # interstitial), while OCR re-reads the very pixels that were refused.
+    # challenge anyway: measured, its residential proxy returned the same
+    # interstitial.
     #
-    # Asked once, here, rather than at each stage. Checked per stage, the OCR
+    # Asked once, here, rather than at each stage. Checked per stage, the
     # copy sat after the work it was meant to avoid, so a refused page still
-    # paid for two Chromium launches and a tesseract run before being
-    # dropped, and sent two more requests to a site that had just refused one.
+    # paid for a second Chromium launch before being dropped, and sent
+    # another request to a site that had just refused one.
     if judged.refused:
         if log:
             log("the DOM refused the page as the wrong page, so the readers "
@@ -699,11 +697,10 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
         return None
 
     if words is None or len(words) < least:
-        # Steel before OCR, because it returns the page's own words and OCR
-        # guesses at them. It fetches from elsewhere, which is what helps: a
-        # page that answers this browser with nothing can still answer Steel.
-        # The markup goes back through the browser above, since an erasure
-        # needs a box per word and HTML carries none.
+        # Steel fetches from elsewhere, which is what helps: a page that
+        # answers this browser with nothing can still answer Steel. The
+        # markup goes back through the browser above, since an erasure needs
+        # a box per word and HTML carries none.
         if log:
             log(f"the DOM gave {0 if words is None else len(words)} words")
         markup = via_steel(url, log=log)
@@ -715,9 +712,8 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             spare = Path(png).with_suffix(".steel.png")
             # Steel's read gets its own verdict. Discarding it collapsed "the
             # markup would not parse" into "the markup is a challenge page",
-            # and the second of those is a refusal: measured, a "Just a
-            # moment" interstitial from Steel was followed by a screenshot
-            # and a tesseract run of the same page.
+            # and the second of those is a refusal, which has to cost
+            # Steel's read rather than pass as a thin one.
             by_steel = Verdict()
             again = read(url, png=spare, width=width, section=section,
                          log=log, html=markup, verdict=by_steel)
@@ -760,36 +756,11 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             else:
                 shot, words = Path(again.png), again.words
 
-    if words is None or len(words) < least:
-        if log:
-            log(f"still {0 if words is None else len(words)} words, "
-                f"reading the page again with OCR")
-        try:
-            shot = source.screenshot(url, png, width=width, height=height)
-            html = source.page_html(url)
-            pairs = source.article_bigrams(html) if html else None
-            ocr = source.from_image(shot, pairs=pairs)
-            if len(ocr) < least and pairs is not None:
-                ocr = source.from_image(shot)
-            # `consent` is always on here, because it means "these words
-            # were not furniture-filtered" and OCR has no filter to apply:
-            # it reads the screenshot, overlay and all. Keyed to the DOM's
-            # own verdict instead, a correctly filtered thin read let OCR
-            # publish 400 words of the wall the DOM had just excluded.
-            if is_challenge([w.text for w in ocr], consent=True):
-                return None
-            if words is None or len(ocr) > len(words):
-                words = ocr
-        except Exception:  # noqa: BLE001 - OCR is already the fallback
-            if words is None:
-                return None
-
-    # This check is what keeps the words and the image a matched pair, so it
-    # cannot be relaxed on its own. OCR writes its screenshot over the DOM's
-    # capture and at a different scale, while the words are only replaced when
-    # OCR returns more of them, so "DOM words, OCR image" is a reachable
-    # assignment and its boxes would land nowhere near the text. Every path
-    # that reaches it is under `least` and refused here.
+    # Refused rather than published, because a read this thin is not an
+    # erasure. `words` and `shot` now always come from one read, so they
+    # cannot disagree about scale the way they could when a third reader
+    # wrote its own screenshot over the first one's and kept the first
+    # one's words.
     if words is None or len(words) < least:
         return None
     return words, shot
