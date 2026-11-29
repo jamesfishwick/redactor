@@ -499,7 +499,12 @@ class TestFurnitureInsideTheArticle:
                 raw = page.evaluate(dom.EXTRACT)
             finally:
                 browser.close()
-        kept = [w["t"] for w in raw if not w["chrome"]]
+        # EXTRACT reports the allowlist as `off` and the selector list as
+        # `chrome`; `_body_words` rules on which to honour. Both are applied
+        # here, which is what the read does on a page the filter fits.
+        kept, why = dom._body_words(raw)
+        kept = [w["t"] for w in kept]
+        assert why == "", why
         assert "pudding" in kept, "the prose was dropped with the furniture"
         for word in ("Share", "Save"):
             assert word not in kept, (
@@ -527,5 +532,48 @@ class TestFurnitureInsideTheArticle:
                 raw = page.evaluate(dom.EXTRACT)   # __redactorRead never set
             finally:
                 browser.close()
-        kept = [w["t"] for w in raw if not w["chrome"]]
+        kept = [w["t"] for w in dom._body_words(raw)[0]]
         assert "Neysa" in kept, "a page the extractor refused lost its words"
+
+
+class TestTheAllowlistCannotEmptyAPage:
+    """A refinement that removes everything has misread the page.
+
+    The article text filters furniture the selectors miss, but it is matched
+    against live DOM nodes and one BBC request returned a variant that aligned
+    with nothing. Every word became furniture, the DOM read came back empty,
+    and the page fell through to OCR. A filter must not be able to do that.
+    """
+
+    def _pool(self, kept, dropped):
+        return ([{"t": "a", "chrome": False, "off": False}] * kept
+                + [{"t": "b", "chrome": False, "off": True}] * dropped)
+
+    def test_a_working_allowlist_is_honoured(self):
+        words, why = dom._body_words(self._pool(80, 20))
+        assert len(words) == 80
+        assert why == "", why
+
+    def test_an_allowlist_that_matches_nothing_is_refused(self):
+        words, why = dom._body_words(self._pool(0, 100))
+        assert len(words) == 100, "the page was emptied by its own filter"
+        assert "0 of 100" in why
+        assert "selectors alone" in why, why
+
+    def test_the_fallback_says_so(self):
+        """Silence here would mean furniture in a poem with nothing in the log
+        to explain where it came from."""
+        words, why = dom._body_words(self._pool(5, 95))
+        assert len(words) == 100
+        assert why, "the coarse filter was used with no note"
+
+    def test_the_threshold_is_the_only_thing_deciding(self):
+        n = 100
+        edge = int(dom.KEEP_AT_LEAST * n)
+        assert dom._body_words(self._pool(edge, n - edge))[1] == ""
+        assert dom._body_words(self._pool(edge - 1, n - edge + 1))[1] != ""
+
+    def test_a_page_of_pure_furniture_is_still_empty(self):
+        words, why = dom._body_words([{"t": "a", "chrome": True, "off": True}] * 5)
+        assert words == []
+        assert why == "", why

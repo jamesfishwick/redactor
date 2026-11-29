@@ -71,7 +71,7 @@ EXTRACT = r"""() => {
     const read = window.__redactorRead;
     const nodeText = node.nodeValue.replace(/\s+/g, ' ').trim();
     const offArticle = read ? !read.includes(nodeText) : false;
-    const furniture = offArticle || !!parent.closest(CHROME);
+    const furniture = !!parent.closest(CHROME);
     const re = /\S+/g;
     let match;
     while ((match = re.exec(node.nodeValue))) {
@@ -84,7 +84,7 @@ EXTRACT = r"""() => {
         t: match[0],
         x: Math.round(box.x + scrollX), y: Math.round(box.y + scrollY),
         w: Math.round(box.width), h: Math.round(box.height),
-        chrome: furniture, tag: parent.tagName, sec: section,
+        chrome: furniture, off: offArticle, tag: parent.tagName, sec: section,
       });
     }
   }
@@ -177,6 +177,35 @@ def _article_text(html: str) -> str:
     return " ".join((got or "").split())
 
 
+KEEP_AT_LEAST = 0.34
+"""How much of the selector-filtered page the allowlist must leave standing.
+
+The allowlist is a refinement, so a page it nearly empties is a page it has
+misread, and letting it win there turns a readable page into no page at all.
+Measured retention where it works: 79% on a BBC article, 100% on a long blog
+post and 100% on an old table-built page. One BBC request returned a variant
+that aligned with nothing and left zero words, which is the case this bounds.
+A third is well under every working figure and well over that one.
+"""
+
+
+def _body_words(raw):
+    """The words to erase from, and why that set was chosen.
+
+    Returns `(words, note)`. The note is empty when the allowlist was used and
+    names the fallback when it was not, because a page read by the coarse
+    filter alone can carry furniture into a poem and that should not be silent.
+    """
+    coarse = [w for w in raw if not w["chrome"]]
+    fine = [w for w in coarse if not w.get("off")]
+    if not coarse:
+        return coarse, ""
+    if len(fine) >= KEEP_AT_LEAST * len(coarse):
+        return fine, ""
+    return coarse, (f"the article text matched {len(fine)} of {len(coarse)} "
+                    f"words, so page furniture was filtered by selectors alone")
+
+
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
          timeout: int = 45000, settle: int = 2500, section: str = "",
          body_only: bool = True, log=None, rng=None) -> Read | None:
@@ -221,6 +250,11 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 page.evaluate(SET_ARTICLE_TEXT, body)
             raw = page.evaluate(EXTRACT)
             title = page.title()
+            if body_only:
+                raw, why = _body_words(raw)
+                raw = [dict(w, chrome=False) for w in raw]
+                if why and log:
+                    log(why)
             kept = _choose(raw, body_only, section, rng)
             if log and kept and not section and len(kept) < len(raw):
                 # Which part of a long page was drawn, so a reader can ask
