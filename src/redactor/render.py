@@ -489,7 +489,6 @@ def _halo(span: list[int], words, pad: int, safety: int = SAFETY,
     anyway, which is how a stray first letter gets left standing beside a kept
     run.
     """
-    line = words[span[0]].line
     left = min(words[j].left for j in span)
     right = max(words[j].left + words[j].width for j in span)
     top = min(words[j].top for j in span)
@@ -500,13 +499,17 @@ def _halo(span: list[int], words, pad: int, safety: int = SAFETY,
     # find the wrong occurrence.
     held = set(span)
     placed = [w for i, w in enumerate(words) if w.placed and i not in held]
-    row = [w for w in placed if w.line == line]
-    before = [w.left + w.width for w in row if w.left + w.width <= left]
-    after = [w.left for w in row if w.left >= right]
-    # Only words that actually sit above or below this run can be uncovered by
-    # a vertical pad; one further along an adjacent line cannot.
-    over = [w for w in placed
-            if w.line != line and w.left < right and w.left + w.width > left]
+    # Each side is clamped against whatever overlaps the run on the other
+    # axis. Matching `line` instead was the same question asked of the DOM
+    # rather than of the page: an inline element inside a paragraph takes its
+    # own line id at the same baseline, so a word sitting immediately beside a
+    # run shared neither its id nor its horizontal span, fell out of both
+    # clamps, and kept its full pad. On a link-heavy page that exposed a
+    # neighbour beside 237 of 800 measured runs.
+    beside = [w for w in placed if w.top < bottom and w.top + w.height > top]
+    before = [w.left + w.width for w in beside if w.left + w.width <= left]
+    after = [w.left for w in beside if w.left >= right]
+    over = [w for w in placed if w.left < right and w.left + w.width > left]
     above = [w.top + w.height for w in over if w.top + w.height <= top]
     below = [w.top for w in over if w.top >= bottom]
 

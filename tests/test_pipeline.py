@@ -987,6 +987,32 @@ class TestHalo:
         _, _, right, _ = render._halo([0], ws, pad=7)
         assert right == 147
 
+    def test_clamps_against_a_neighbour_the_dom_calls_another_line(self):
+        """A neighbour on the same visual row with its own line id.
+
+        `dom` builds a line id from the tag and the baseline, so an inline
+        element inside a paragraph takes its own id at the same y. Such a
+        word shares no line with the run and overlaps none of its columns,
+        so it was in neither clamp and the pad crossed it. Rendered, that
+        left a legible red "s" standing in front of a kept "appears".
+        """
+        ws = [Word("kept", left=100, top=10, width=40, height=12, line="P-10"),
+              Word("link", left=148, top=10, width=40, height=12, line="A-10")]
+        _, _, right, _ = render._halo([0], ws, pad=20)
+        assert right <= 148, f"halo reached {right}, neighbour starts at 148"
+
+    def test_a_different_line_well_clear_still_gets_the_full_pad(self):
+        """The widened clamp must not shrink a pad that had room.
+
+        Clamping on vertical overlap rather than on the line id widens the
+        set of words considered, so the companion risk is a halo that now
+        stops short everywhere. One far enough away must not bind.
+        """
+        ws = [Word("kept", left=100, top=10, width=40, height=12, line="P-10"),
+              Word("link", left=400, top=10, width=40, height=12, line="A-10")]
+        _, _, right, _ = render._halo([0], ws, pad=7)
+        assert right == 147
+
     def test_clamps_against_the_line_above(self):
         ws = [Word("above", left=100, top=0, width=40, height=12, line="1"),
               Word("kept", left=100, top=16, width=40, height=12, line="2")]
