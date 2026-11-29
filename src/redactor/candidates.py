@@ -206,7 +206,10 @@ class Space:
             if len(weights) != len(words):
                 raise ValueError(
                     f"weights has {len(weights)} entries for {len(words)} words")
-            if not any(weights):
+            if weights and not any(weights):
+                # Guarded on the vector being non-empty, because `not any([])`
+                # is True and an empty page is not an all-zero weighting. That
+                # made `climb([])` raise where it used to return None.
                 raise ValueError("weights are all zero, so no poem can be drawn")
             # Weighting is decided against the ask, so weights without one put
             # the threshold at WEIGHT_RATIO and let a fourteen-poem rung draw

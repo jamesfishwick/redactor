@@ -2171,10 +2171,27 @@ class TestDocstringFiguresReproduce:
         total, arith, geo = self._disagreements(within)
         assert (total, geo, arith) == (231252, 0, 3216), (total, geo, arith)
 
-        total, arith, geo = self._disagreements(itertools.combinations(rows, 2))
-        assert total == 1079523, total
-        assert round(100 * geo / total, 2) == 7.09, 100 * geo / total
-        assert round(100 * arith / total, 2) == 8.83, 100 * arith / total
+        all_total, all_arith, all_geo = self._disagreements(
+            itertools.combinations(rows, 2))
+        assert all_total == 1079523, all_total
+        pct = round(100 * all_geo / all_total, 2)
+        assert pct == 7.09, pct
+        assert round(100 * all_arith / all_total, 2) == 8.83
+
+        # And read the figures back out of the docstring itself. Asserting the
+        # computation alone left the prose free to drift from it: changing the
+        # 3,216 in the docstring to anything at all passed the whole suite,
+        # which is the drift this test was added to prevent.
+        from redactor import ladder
+
+        doc = " ".join(ladder._mean_weight.__doc__.split())
+        quoted = {n.replace(",", "") for n in
+                  __import__("re").findall(r"\d[\d,]*(?:\.\d+)?", doc)}
+        for figure in (total, geo, arith, all_total, pct):
+            text = f"{figure:,}" if isinstance(figure, int) else str(figure)
+            assert text.replace(",", "") in quoted, (
+                f"the docstring does not quote {text}, so its figures have "
+                f"drifted from what this test measures")
 
 
 class TestLengthCheckSurvivesTheCap:
@@ -2193,3 +2210,79 @@ class TestLengthCheckSurvivesTheCap:
         with pytest.raises(ValueError, match="entries for"):
             Space(words, FORMS["lune"], max_runs=1,
                   weights=[1.0] * (n - 1), ask=60)
+
+
+class TestTheCaptionIsClean:
+    """A score's fractional part must not reach the published caption."""
+
+    def test_a_decimal_score_keeps_its_digits_out_of_the_note(self):
+        from redactor import rank
+
+        pool = ["a", "b"]
+        got, note = rank._pick("1: 4.5 lovely\n2: 2 dull", pool)
+        assert got == "a"
+        assert note == "lovely", f"the caption carried {note!r}"
+
+    def test_an_out_of_five_score_keeps_its_denominator_out(self):
+        from redactor import rank
+
+        pool = ["a", "b"]
+        got, note = rank._pick("1: 5/5 excellent\n2: 1 thin", pool)
+        assert got == "a"
+        assert note == "excellent", f"the caption carried {note!r}"
+
+
+class TestAnEmptyPageStillReturnsNothing:
+    def test_climb_on_no_words_returns_none(self):
+        """`not any([])` is True, so the all-zero guard fired on an empty page
+        and `climb([])` raised where the base branch returned None."""
+        from redactor import ladder
+
+        assert ladder.climb([], max_runs=2, budget_s=1.0) is None
+
+
+class TestTheRhymedDrawIsReached:
+    """Nothing in the suite walked the rhymed rung's draw.
+
+    A planted raise on that line left the whole suite passing, and so did
+    dropping the weighting from the Space built there. This branch put a throw
+    behind `_mean_weight`, so a mis-wire on that path is now an exception out
+    of `climb` on the first rungs rather than a silent zero.
+    """
+
+    def _rhyming_page(self):
+        from redactor.source import Word
+
+        base = ("the whale was in the sea and so the boat would flee away to sea "
+                "a harpoon in the night the lantern burning bright with light "
+                "the captain saw the shore and called for one tide more "
+                "the sailor at the wheel could hear the breakers peal ")
+        return [Word(t) for t in (base * 6).split()]
+
+    def test_a_couplet_page_reaches_the_rhymed_draw(self):
+        import random
+
+        from redactor import ladder
+        from redactor.candidates import Space
+
+        words = self._rhyming_page()
+        drew = []
+        real = ladder.Space
+
+        def recording(*a, **kw):
+            # The scoring pass builds spaces without weights, the draw with
+            # them. Only the second reaches the code this test is about.
+            if kw.get("weights") is not None:
+                drew.append(kw.get("ask"))
+            return real(*a, **kw)
+
+        ladder.Space = recording
+        try:
+            got = ladder.climb(words, max_runs=2, budget_s=30.0,
+                               rng=random.Random(2), rungs=("couplet",))
+        finally:
+            ladder.Space = real
+        assert got is not None, "the fixture no longer admits a couplet"
+        assert drew, "the rhymed rung drew from an unweighted space"
+        assert all(a and a > 0 for a in drew), drew
+        assert isinstance(Space(words[:10], (5, 3, 5), max_runs=1).count(), int)

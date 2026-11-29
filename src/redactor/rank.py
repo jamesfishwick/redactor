@@ -83,7 +83,15 @@ def _why(err) -> str:
     return message or str(payload)[:300]
 
 
-_SCORED = re.compile(r"^\s*(\d+)\s*[:.)]\s*([0-5])\b[\s:.\-/]*(.*)$")
+_SCORED = re.compile(r"^\s*(\d+)\s*[:.)]\s*([0-5])(?:\.\d+)?(?:\s*/\s*5)?[\s:.\-/]*(.*)$")
+"""Poem number, score, sentence.
+
+The fractional part and a trailing `/5` are swallowed rather than left to
+the sentence. `1: 4.5 lovely` published the caption `5 lovely` and
+`1: 5/5 excellent` published `5 excellent`, because the pattern stopped at
+the first digit and the separator class did not eat what followed. The
+score itself stays the integer part, since the prompt asks out of 5.
+"""
 
 TOKENS_A_LINE = 20
 """Output budget for one scored line, which is a number and a short sentence.
