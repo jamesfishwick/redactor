@@ -79,6 +79,11 @@ EXTRACT = r"""() => {
     return hit.size >= 2;
   };
   const out = [];
+  // Hoisted: the allowlist and its word-character test are the same for
+  // every node on the page.
+  const read = window.__redactorRead;
+  const lowerRead = read ? read.toLowerCase() : '';
+  const WORDCH = /[\p{L}\p{N}]/u;
   const HEADING = new Set(['H1','H2','H3','H4','H5','H6']);
   let section = 0;
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -108,13 +113,25 @@ EXTRACT = r"""() => {
     // boats" was called furniture because the paragraph holding those words
     // opens them with a capital, and a short node matched wherever its
     // letters fell inside a longer word.
-    const read = window.__redactorRead;
+    // Scanned rather than compiled. Building a pattern out of the node's
+    // own text made its length the engine's problem: V8 compiles a literal
+    // of 32,000 characters and throws "Invalid regular expression" at
+    // 33,000, and a <pre>-wrapped plain-text document is one such node, so
+    // a statute or a Gutenberg page took down the whole read through the
+    // broad except below. Searching for the string and checking the two
+    // characters either side answers the same question and cannot throw.
     const nodeText = node.nodeValue.replace(/\s+/g, ' ').trim();
     let offArticle = false;
-    if (read && nodeText) {
-      const lit = nodeText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const edge = '[^\\p{L}\\p{N}]';
-      offArticle = !new RegExp(`(^|${edge})${lit}(${edge}|$)`, 'iu').test(read);
+    if (lowerRead && nodeText) {
+      const probe = nodeText.toLowerCase();
+      let at = lowerRead.indexOf(probe);
+      while (at !== -1) {
+        const before = at === 0 ? '' : lowerRead[at - 1];
+        const after = lowerRead[at + probe.length] || '';
+        if (!WORDCH.test(before) && !WORDCH.test(after)) break;
+        at = lowerRead.indexOf(probe, at + 1);
+      }
+      offArticle = at === -1;
     }
     const furniture = !!parent.closest(CHROME) || !!parent.closest(CONTROL)
                       || socialRow(parent);

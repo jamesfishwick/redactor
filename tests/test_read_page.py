@@ -1617,6 +1617,34 @@ class TestTheAllowlistComparison:
                 browser.close()
         return {w["t"]: w["off"] for w in raw}
 
+    @pytest.mark.allow_subprocess   # a real JS regex engine is the subject
+    def test_a_very_long_text_node_does_not_kill_the_read(self):
+        """The allowlist used to compile the node's own text.
+
+        That made the node's length the engine's problem: V8 compiles a
+        literal of 32,000 characters and throws at 33,000, and `read` wraps
+        the whole session in a broad except, so one `pre`-wrapped document
+        came back as a page with no words on it. A statute or a Gutenberg
+        page is exactly that node.
+        """
+        body = "lorem ipsum dolor sit amet " * 1800     # ~48,600 chars
+        assert len(body) > 40000, "the fixture is not long enough to throw"
+        off = self._off(f"<!doctype html><html><body><div><pre>{body}</pre>"
+                        f"</div></body></html>", body.strip())
+        assert off, "EXTRACT returned nothing, so it did not survive"
+        assert not any(off.values()), "the article's own text read as furniture"
+
+    @pytest.mark.allow_subprocess   # a real JS regex engine is the subject
+    def test_regex_metacharacters_match_literally(self):
+        """`C++`, `a[i]` and `f(x)` are prose here and a pattern to a regex
+        engine. The escape that handled them is gone with the compile."""
+        article = "C++ was the language and a[i] held f(x) then."
+        off = self._off(
+            f"<!doctype html><html><body><div><p>{article}</p></div>"
+            f"</body></html>", article)
+        assert "language" in off, "the fixture never produced the prose"
+        assert not any(off.values()), f"prose called furniture: {off}"
+
     @pytest.mark.allow_subprocess   # a real layout engine is the subject here
     def test_a_leading_capital_does_not_make_prose_furniture(self):
         """The case the measurement turned up.
