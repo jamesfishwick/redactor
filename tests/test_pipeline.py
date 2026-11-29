@@ -72,6 +72,52 @@ class TestEnumerator:
         e = Enumerator(words(MOBY), (5, 7, 5), max_runs=1)
         assert e.count() == len(e.all())
 
+    @pytest.mark.parametrize("name,form", [("pentameter", (10,)),
+                                           ("tetrameter", (8,))])
+    def test_count_applies_the_meter_it_was_given(self, name, form):
+        """`count` read `self.meter` nowhere and answered as if unmetered.
+
+        It returned 2,801 pentameters on this fixture where `all` and
+        `Space` both said 499, and no production path called it with a
+        meter, so the wrong answer sat behind an API nobody used.
+        """
+        from redactor.prosody import METERS
+
+        w = words(MOBY)
+        metered = Enumerator(w, form, max_runs=2, meter=METERS[name])
+        plain = Enumerator(w, form, max_runs=2)
+        assert metered.count() < plain.count(), (
+            "the meter removed nothing, so this fixture cannot tell "
+            "whether it was applied")
+
+    @pytest.mark.parametrize("name,form", [("pentameter", (10,)),
+                                           ("tetrameter", (8,))])
+    @pytest.mark.parametrize("runs", [2, 3])
+    def test_the_two_counts_are_of_the_same_set(self, name, form, runs):
+        """`Enumerator` earns its keep as the check on `Space`.
+
+        That only works while both answer one question. They did not on
+        metered forms: tetrameter at two runs gave 573 from `Space` and 556
+        from `Enumerator.all`, because `all` post-filters with
+        `prosody.scans` and the table tests the pattern alone.
+        """
+        from redactor.candidates import Space
+        from redactor.prosody import METERS
+
+        w = words(MOBY)
+        meter = METERS[name]
+        e = Enumerator(w, form, max_runs=runs, meter=meter)
+        assert e.count() == Space(w, form, max_runs=runs, meter=meter).count()
+
+    def test_all_is_the_smaller_set_and_the_gap_is_the_evidence_gate(self):
+        """Not a disagreement about the form. `scans` wants evidence a line
+        scans at all and refuses one holding a word CMU cannot say."""
+        from redactor.prosody import METERS
+
+        e = Enumerator(words(MOBY), (8,), max_runs=2,
+                       meter=METERS["tetrameter"])
+        assert len(e.all()) < e.count()
+
     def test_impossible_form_yields_nothing(self):
         assert Enumerator(words(["cat"]), (5, 7, 5), max_runs=2).all() == []
 

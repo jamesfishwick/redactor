@@ -77,6 +77,10 @@ class Enumerator:
         self.syl = [syllables(x.text) for x in words]
         # Where a line of the page ends, so a run cannot silently cross it.
         self.line = [getattr(x, "line", "") for x in words]
+        if self.meter:
+            self.stress = [
+                st if (st := stress(x.text)) and len(st) == n else "?" * n
+                for x, n in zip(words, self.syl, strict=False)]
 
     def _joins(self, prev_i: int, i: int) -> bool:
         """Does keeping word i extend the run that ended at prev_i?"""
@@ -89,7 +93,31 @@ class Enumerator:
             return True
         return (p1, p2, self.pos[i]) in self.tri
 
+    def _fits(self, i, ln, u) -> bool:
+        """Does word i's stress match the pattern at this offset?
+
+        The same test `Space._fits` makes, so the two counts are of the same
+        set and comparing them means something. `count` ignored `meter`
+        outright for a while and answered 2,801 where `all` and `Space` both
+        said 499.
+        """
+        if not self.meter or ln >= len(self.meter):
+            return True
+        pat, st = self.meter[ln], self.stress[i]
+        if u + len(st) > len(pat):
+            return False
+        return all(a == "?" or a == b
+                   for a, b in zip(st, pat[u:u + len(st)], strict=False))
+
     def count(self) -> int:
+        """Poems of this form, by the pattern alone.
+
+        `all` applies `prosody.scans` on top, which wants evidence that a
+        line scans and refuses one holding a word CMU cannot pronounce. So
+        `len(self.all())` is the smaller number and the gap between them is
+        that gate, not a disagreement about the form. `Space.count` matches
+        this one.
+        """
         n, form, syl = len(self.w), self.form, self.syl
 
         @cache
@@ -103,7 +131,8 @@ class Enumerator:
             total = walk(i + 1, line, used, p1, p2, runs, -1)
             s = syl[i]
             nr = runs + (0 if (prev >= 0 and self._joins(prev, i)) else 1)
-            if used + s <= form[line] and nr <= self.max_runs and self._pos_ok(p1, p2, i):
+            if (used + s <= form[line] and nr <= self.max_runs
+                    and self._pos_ok(p1, p2, i) and self._fits(i, line, used)):
                 nxt = self.pos[i] if self.pos else None
                 total += walk(i + 1, line, used + s, p2, nxt, nr, i)
             return total
