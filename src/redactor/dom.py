@@ -702,8 +702,8 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
                 # Only reachable with a local title to compare against, so a
                 # page that answers this browser with nothing at all is
                 # still accepted on word count alone. Closing that needs the
-                # final url from the scrape rather than a second title, and
-                # is tracked separately.
+                # final url from the scrape, which the reply shape here is
+                # not known to carry: #47.
                 if log:
                     log(f"steel landed on {again.title!r}, not "
                         f"{got.title!r}, so its read is refused")
