@@ -398,27 +398,39 @@ class TestTheWholeArticleIsRead:
     def test_a_long_page_keeps_every_word(self):
         pool = self._page()
         assert len(pool) == 2400, "the fixture must be long enough to have been cut"
-        assert len(dom._choose(pool, True, "")[0]) == 2400
+        assert len(dom._choose(pool, True, "")) == 2400
 
     def test_furniture_is_still_dropped(self):
         """Keeping the whole article is not keeping the whole page."""
         pool = self._page(secs=1, each=400)
         for w in pool[:50]:
             w["chrome"] = True
-        assert len(dom._choose(pool, True, "")[0]) == 350
-        assert len(dom._choose(pool, False, "")[0]) == 400
+        assert len(dom._choose(pool, True, "")) == 350
+        assert len(dom._choose(pool, False, "")) == 400
 
     def test_a_named_section_still_wins(self):
         pool = self._page(secs=2, each=400)
         pool[700]["t"] = "Fairuse"
-        got, _ = dom._choose(pool, True, "Fairuse")
+        got = dom._choose(pool, True, "Fairuse")
         assert got and got[0]["t"] == "Fairuse"
         assert len(got) < 800, "a named section should not be the whole page"
 
-    def test_the_read_is_the_same_twice(self):
-        """Nothing in it draws, so there is nothing left to seed."""
-        pool = self._page()
-        assert dom._choose(pool, True, "") == dom._choose(pool, True, "")
+    def test_nothing_in_the_choice_draws(self):
+        """Comparing a pure function to itself proved nothing.
+
+        `test_the_read_takes_no_generator` pins the signature. What is
+        left to pin here is that the body holds no randomness, which the
+        source answers and two equal calls do not.
+        """
+        import ast
+        import inspect
+        import textwrap
+
+        tree = ast.parse(textwrap.dedent(inspect.getsource(dom._choose)))
+        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        names |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        for name in ("random", "shuffle", "sample", "choice", "choices", "rng"):
+            assert name not in names, f"_choose reaches for {name!r}"
 
 
 class TestTheCaptureCeiling:
@@ -436,6 +448,18 @@ class TestTheCaptureCeiling:
         assert clip["height"] == dom.MAX_CAPTURE, "the fixture must hit the cap"
         got = [w["t"] for w in dom._within(kept, clip)]
         assert got == ["a"]
+
+    def test_words_past_the_right_edge_are_dropped(self):
+        """The clip fixes x at 0 and width at the viewport, so a
+        horizontally overflowing page puts boxes outside the image. Only
+        the vertical half was asked once, and `render.column` has no x
+        clamp of its own to catch what got through."""
+        kept = [{"t": "a", "x": 10, "y": 0, "w": 40, "h": 9},
+                {"t": "b", "x": 1050, "y": 0, "w": 300, "h": 9}]
+        clip = dom._clip(kept, 1100)
+        assert clip["width"] == 1100 and 1050 + 300 > 1100, \
+            "the fixture must overflow the capture"
+        assert [w["t"] for w in dom._within(kept, clip)] == ["a"]
 
     def test_a_page_inside_the_ceiling_keeps_everything(self):
         kept = [{"t": "a", "x": 0, "y": 0, "w": 9, "h": 9},
@@ -611,26 +635,51 @@ class TestConnectionOverrideIsScoped:
 
 
 class TestChromeFilterCannotEmptyThePage:
-    """Filtering away every word means the heuristic missed."""
+    """Filtering away every word means the heuristic missed.
+
+    Asked of `_body_words`, which is where the rescue lives. `_choose`
+    carried one too and `read` could not reach it, because `read` sets
+    every `chrome` to False before calling it, so these same assertions
+    passed there while guarding nothing the product runs.
+    """
 
     def test_an_all_chrome_page_is_kept_rather_than_dropped(self):
         from redactor import dom
         raw = [{"t": f"w{i}", "chrome": True, "sec": 0} for i in range(40)]
-        kept, rescued = dom._choose(raw, True, "")
+        kept, why, rescued = dom._body_words(raw)
         assert len(kept) == 40
         assert rescued, "the caller must be told these are unverified"
+        assert why == "", why
 
     def test_furniture_is_still_dropped_when_something_remains(self):
         from redactor import dom
         raw = ([{"t": "nav", "chrome": True, "sec": 0}]
                + [{"t": f"w{i}", "chrome": False, "sec": 0} for i in range(5)])
-        kept, rescued = dom._choose(raw, True, "")
+        kept, _why, rescued = dom._body_words(raw)
         assert [w["t"] for w in kept] == ["w0", "w1", "w2", "w3", "w4"]
         assert not rescued
 
     def test_an_empty_read_is_still_empty(self):
         from redactor import dom
-        assert dom._choose([], True, "") == ([], False)
+        assert dom._body_words([]) == ([], "", False)
+
+    def test_a_declining_extractor_is_not_an_allowlist_pass(self):
+        """An empty note means the allowlist ran, and it could not.
+
+        `_article_text` returns nothing on an ImportError, on an extract
+        exception, and whenever trafilatura finds no article, which it does
+        on short and table-built pages. Nothing then sets the allowlist,
+        every word arrives without an `off` key, the fine pass keeps all of
+        them, and 100% retention reported itself as verified.
+        """
+        from redactor import dom
+        raw = [{"t": f"w{i}", "chrome": False, "sec": 0} for i in range(5)]
+        kept, why, rescued = dom._body_words(raw, allowlisted=False)
+        assert len(kept) == 5
+        assert not rescued
+        assert "selectors alone" in why, why
+        # With the allowlist available the same input says nothing.
+        assert dom._body_words(raw, allowlisted=True)[1] == ""
 
 
 class TestBaseHrefIsSafe:
@@ -1562,7 +1611,7 @@ class TestTheAllowlistComparison:
                 page = browser.new_page(viewport={"width": 1100,
                                                   "height": 2000})
                 page.set_content(html)
-                page.evaluate("t => { window.__redactorRead = t; }", article)
+                page.evaluate(dom.SET_ARTICLE_TEXT, article)
                 raw = page.evaluate(dom.EXTRACT)
             finally:
                 browser.close()
@@ -1756,6 +1805,133 @@ class TestASeedReachesEveryDraw:
             assert "rng" not in inspect.signature(fn).parameters, fn.__name__
 
 
+class TestTheSeedReachesTheCli:
+    """`--seed 7` is the README's own claim and nothing made it to CI.
+
+    Dropping `rng=rng` from the climb in `cli.py` left the suite green, and
+    so did dropping the generator in `run.py`, because nothing imports
+    either entry point. The existing cover is on `agent.erase_page`, a
+    layer below the wiring that broke.
+    """
+
+    def _poem(self, monkeypatch, tmp_path, seed):
+        from test_pipeline import MOBY
+
+        from redactor import cli, dom, render, source
+
+        ws = [source.Word(t, left=10 + 40 * i, top=10, width=36, height=12,
+                          line="r0")
+              for i, t in enumerate(MOBY)]
+        monkeypatch.setattr(dom, "read_page",
+                            lambda *a, **k: (ws, tmp_path / "p.png"))
+        monkeypatch.setattr(render, "erase", lambda *a, **k: tmp_path / "e.png")
+        out = []
+        monkeypatch.setattr("builtins.print",
+                            lambda *a, **k: out.append(" ".join(map(str, a))))
+        cli.main(["u", "--no-llm", "--no-pos", "--seed", str(seed),
+                  "-o", str(tmp_path)])
+        return "\n".join(out)
+
+    def test_the_same_seed_gives_the_same_poem(self, monkeypatch, tmp_path):
+        a = self._poem(monkeypatch, tmp_path, 7)
+        b = self._poem(monkeypatch, tmp_path, 7)
+        assert a, "the run produced no output, so nothing is compared"
+        assert a == b
+
+    def test_a_different_seed_can_give_a_different_poem(self, monkeypatch,
+                                                        tmp_path):
+        """Without this the equality above passes on a pipeline that always
+        returns the same poem whatever the seed."""
+        seen = {self._poem(monkeypatch, tmp_path, n) for n in range(12)}
+        assert len(seen) > 1, "the seed changes nothing, so it is not read"
+
+
+class TestTheExtractorReachesTheAllowlist:
+    """The chain this branch exists for, run end to end.
+
+    Nothing exercised it. Replacing `_article_text` with a function
+    returning nothing left all tests green, because every real-browser
+    `dom.read` call passed `body_only=False`, which never consults `off`,
+    and the one `body_only=True` test used a fake whose markup the
+    extractor declines by construction.
+    """
+
+    @pytest.mark.allow_subprocess   # the extractor runs against a real layout
+    def test_a_furniture_node_inside_the_article_is_dropped(self, tmp_path):
+        from redactor import dom
+
+        prose = ("Daphne Townsend would make her Christmas pudding every "
+                 "autumn and hang it in the pantry until the following "
+                 "winter, when the whole family came to eat it together "
+                 "beside the fire with a little drop of stout poured over.")
+        page = tmp_path / "p.html"
+        page.write_text(
+            f"<!doctype html><html><body><article>"
+            f"<div class='toolbar'><span>Sharpen</span></div>"
+            f"<p>{prose}</p></article></body></html>")
+
+        body = dom._article_text(page.read_text())
+        assert body, "the extractor declined, so the allowlist is not tested"
+        assert "Sharpen" not in body, "the extractor kept the toolbar"
+
+        got = dom.read(f"file://{page}", tmp_path / "p.png", body_only=True)
+        assert got is not None, "the page did not read at all"
+        texts = [w.text for w in got.words]
+        assert "pudding" in texts, f"the prose did not survive: {texts}"
+        assert "Sharpen" not in texts, "the allowlist did not run"
+
+    def test_the_window_property_is_read_from_the_module(self):
+        """Two tests wrote the JS literal by hand, so renaming the global
+        in production left both green while the read broke."""
+        from redactor import dom
+
+        assert "__redactorRead" in dom.SET_ARTICLE_TEXT
+        assert "__redactorRead" in dom.EXTRACT
+
+
+class TestTheGateRunsAfterTheGrouping:
+    """A dropped token must not fabricate a line break.
+
+    `normalize_ok` ran one line before `_page_lines`, which measures the gap
+    to the previous surviving box. So a dropped token's own width was
+    charged to its neighbours and read as a column. One row of 28 words came
+    back as three lines because a four-digit year left a 40px hole and a
+    hyphenated numeral an 82px one. Grouping first took one Wikipedia read
+    from 19 line ids to 11 and its tanka space from 828 to 2,467.
+    """
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_a_dropped_numeral_does_not_split_its_row(self, tmp_path):
+        from redactor import dom
+
+        prose = ("The keeper walked the long stone wall in 1965 and counted "
+                 "every lantern he had lit that evening, thinking of the "
+                 "52-year-old recipe and the boats that never came back "
+                 "home again before the tide turned and the gulls went "
+                 "inland ahead of the weather that was coming in.")
+        page = tmp_path / "p.html"
+        page.write_text(f"<!doctype html><html><body><article><p>{prose}"
+                        f"</p></article></body></html>")
+        got = dom.read(f"file://{page}", tmp_path / "p.png", body_only=False)
+        assert got is not None, "the fixture page did not read at all"
+        at = {w.text: w for w in got.words}
+        assert "1965" not in at and "52-year-old" not in at, \
+            "the gate did not run, so this proves nothing about its order"
+        assert "in" in at and "and" in at, "the fixture lost its prose"
+
+        rows: dict[int, set[str]] = {}
+        for w in got.words:
+            rows.setdefault(w.top, set()).add(w.line)
+        assert rows, "no words were positioned"
+        for top, ids in rows.items():
+            assert len(ids) == 1, (
+                f"row at y={top} split into {len(ids)} lines around a "
+                f"dropped token")
+        # Two rows, so the test is not passing because everything landed
+        # on one line regardless.
+        assert len(rows) > 1
+
+
 class TestDigitsNeverReachThePool:
     """A token holding a digit is not countable, so it is not poem material.
 
@@ -1783,10 +1959,14 @@ class TestDigitsNeverReachThePool:
         from redactor.prosody import syllables
         from redactor.source import normalize_ok
 
-        for token in ["Christmas", "2026", "52-year-old", "COVID-19", "3D",
-                      "[", "2", "]", "(1888", "1949)", "ago", "I", "'s"]:
-            if normalize_ok(token):
-                assert syllables(token) > 0, f"{token!r} admitted, worth 0"
+        tokens = ["Christmas", "2026", "52-year-old", "COVID-19", "3D",
+                  "[", "2", "]", "(1888", "1949)", "ago", "I", "'s"]
+        admitted = [t for t in tokens if normalize_ok(t)]
+        # Without this the loop below is vacuous on a gate that refuses
+        # everything, which is the hole the docstring above claims to close.
+        assert admitted == ["Christmas", "ago", "I", "'s"], admitted
+        for token in admitted:
+            assert syllables(token) > 0, f"{token!r} admitted, worth 0"
 
     @pytest.mark.allow_subprocess   # a real layout engine is the subject here
     def test_the_browser_read_applies_the_gate_too(self, tmp_path):
@@ -1875,7 +2055,7 @@ class TestFurnitureInsideTheArticle:
                 # The article as an extractor reported it, with the toolbar
                 # absent. No marked ancestor, so this is the only thing that
                 # can tell the toolbar from the prose.
-                page.evaluate("t => { window.__redactorRead = t; }", prose)
+                page.evaluate(dom.SET_ARTICLE_TEXT, prose)
                 raw = page.evaluate(dom.EXTRACT)
             finally:
                 browser.close()
@@ -1913,8 +2093,17 @@ class TestFurnitureInsideTheArticle:
                 raw = page.evaluate(dom.EXTRACT)   # __redactorRead never set
             finally:
                 browser.close()
-        kept = [w["t"] for w in dom._body_words(raw)[0]]
-        assert "Neysa" in kept, "a page the extractor refused lost its words"
+        # The refusal is now said rather than inferred. Reading it off the
+        # words could not work: an unset allowlist leaves every `off` False,
+        # which is indistinguishable from an allowlist that kept everything,
+        # so this assertion held under both and tested neither.
+        assert not any(w.get("off") for w in raw), \
+            "the allowlist was set, so this is not the refused case"
+        kept, why, rescued = dom._body_words(raw, allowlisted=False)
+        assert "Neysa" in [w["t"] for w in kept], \
+            "a page the extractor refused lost its words"
+        assert "selectors alone" in why, why
+        assert not rescued
 
 
 class TestTheAllowlistCannotEmptyAPage:

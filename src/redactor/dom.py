@@ -311,7 +311,7 @@ A third is well under every working figure and well over that one.
 """
 
 
-def _body_words(raw):
+def _body_words(raw, allowlisted: bool = True):
     """The words to erase from, why that set was chosen, and whether it is
     vouched for.
 
@@ -328,10 +328,22 @@ def _body_words(raw):
     nothing but furniture, and nothing here tells the two apart, so the
     words are kept and the caller is told they are unverified. That is what
     puts CONSENT in front of them.
+
+    `allowlisted` says whether the article extractor produced anything. It
+    cannot be inferred from the words: when the extractor declines, nothing
+    sets the allowlist, every word comes back without an `off` key, the fine
+    pass keeps all of them, retention is 100%, and a page filtered by
+    selectors alone reported itself as allowlist-verified. `_article_text`
+    returns nothing on an ImportError, on an extract exception, and whenever
+    trafilatura finds no article, which it does on short and table-built
+    pages.
     """
     coarse = [w for w in raw if not w["chrome"]]
     if not coarse:
         return list(raw), "", bool(raw)
+    if not allowlisted:
+        return coarse, ("the article extractor returned nothing, so page "
+                        "furniture was filtered by selectors alone"), False
     fine = [w for w in coarse if not w.get("off")]
     if len(fine) >= KEEP_AT_LEAST * len(coarse):
         return fine, "", False
@@ -444,17 +456,20 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 page.evaluate(SET_ARTICLE_TEXT, body)
             raw = page.evaluate(EXTRACT)
             title = page.title()
+            seen = len(raw)
             rescued = False
             if body_only:
-                raw, why, rescued = _body_words(raw)
+                raw, why, rescued = _body_words(raw, bool(body))
                 raw = [dict(w, chrome=False) for w in raw]
                 if why and log:
                     log(why)
-            kept, bypassed = _choose(raw, body_only, section)
-            # Either pass can be the one that kept unverified words: the
-            # allowlist pass above when the selectors took the whole page,
-            # and `_choose` when they did on a read that skipped that pass.
-            rescued = rescued or bypassed
+            # `_body_words` owns the rescue. `_choose` used to carry one
+            # too and it could not fire: the line above sets every `chrome`
+            # to False, so the pool `_choose` filters is never empty, and a
+            # read that skips `_body_words` is a `body_only=False` read,
+            # which that branch excluded by its own guard. The OR over the
+            # two read as a safety net and was one flag plus a constant.
+            kept = _choose(raw, body_only, section)
             # Asked separately from `not kept`, because the two mean
             # opposite things to a caller holding a second reader: an
             # unreadable page is what OCR is for, and a refused one is what
@@ -478,31 +493,50 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 log(f"every one of {len(raw)} words matched the furniture "
                     f"filter, so the {len(kept)} kept here are unverified; "
                     f"this may be a consent wall rather than the page")
-            if log and not section and len(kept) < len(raw):
-                # Which part of a long page was drawn, so a reader can ask
-                # for a different one by name instead of guessing why the
-                # poem came from where it did.
+            if log and len(kept) < seen:
+                # What the filters took, which nothing reported once the
+                # section draw went: `_choose` returns the whole pool now,
+                # so the old `len(kept) < len(raw)` could never be true.
                 head = " ".join(w["t"] for w in kept[:7])
-                log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
+                log(f"kept {len(kept)} words of {seen}, "
+                    f"starting \"{head}\"")
             clip = _clip(kept, width)
-            kept = _within(kept, clip)
+            inside = _within(kept, clip)
+            if len(inside) < len(kept) and log:
+                log(f"{len(kept) - len(inside)} of {len(kept)} words fall "
+                    f"outside the {clip['width']}x{clip['height']} capture")
+            kept = inside
             if not kept:
+                if log:
+                    log("every word fell outside the capture")
                 browser.close()
                 return None
             page.screenshot(path=str(png), full_page=True, clip=clip)
-        except Exception:  # noqa: BLE001 - a browser fails unpredictably
+        except Exception as err:  # noqa: BLE001 - a browser fails unpredictably
+            # Named, because this swallows the whole session. Everything
+            # from a navigation during the settle to a regex EXTRACT could
+            # not compile arrives here and left the caller unable to tell
+            # any of it from a page with no words on it.
+            if log:
+                log(f"the browser read failed: {type(err).__name__}: {err}")
             browser.close()
             return None
         browser.close()
 
     words, sections = [], []
-    # The same gate the OCR path applies when it builds words. Only that path
-    # had it, so punctuation and bare numerals reached the pool through the
-    # browser and nowhere else: 28 of 186 words on one Wikipedia read, 97 of
-    # 362 on a gallery index.
-    kept = [w for w in kept if normalize_ok(w["t"])]
+    # Grouped on every box, then filtered. `normalize_ok` is the same gate
+    # the OCR path applies, and only that path had it, so punctuation and
+    # bare numerals reached the pool through the browser and nowhere else.
+    # Running it first put a hole where each dropped token had been, and
+    # `_page_lines` measures the gap to the previous surviving box, so the
+    # token's own width was charged to its neighbours and read as a column
+    # break. One row of 28 words became three lines because a four-digit
+    # year left 40px and a hyphenated numeral 82px. Grouping first takes one
+    # Wikipedia read from 19 line ids to 11 and its tanka space from 828 to
+    # 2,467.
     lines = _page_lines([(w["x"], w["y"], w["w"], w["h"]) for w in kept])
-    for w, line in zip(kept, lines, strict=True):
+    for w, line in [(w, ln) for w, ln in zip(kept, lines, strict=True)
+                    if normalize_ok(w["t"])]:
         words.append(Word(
             text=w["t"],
             # Boxes are reported against the page, the capture starts at the
@@ -528,10 +562,7 @@ SET_ARTICLE_TEXT = "t => { window.__redactorRead = t; }"
 
 
 def _choose(raw, body_only: bool, section: str):
-    """The words to work with, and whether the furniture filter was bypassed.
-
-    Returns `(words, rescued)`. `rescued` is True when every word matched the
-    filter and was kept anyway, which the caller has to treat as unverified.
+    """The words to work with, decided before the browser closes.
 
     The whole article, less its furniture. A long page used to have one of
     its heading-delimited sections drawn at random instead, and the bar for
@@ -541,34 +572,22 @@ def _choose(raw, body_only: bool, section: str):
     page could make never existed.
 
     Nothing is cut here now. `Space.MAX_WORDS` is the real ceiling and it
-    truncates in one documented place, which at 15,000 words costs 56
-    seconds and 86MB to build one form's table against a 90-second rung
-    budget. Ask for a part by name with `section` and that part is used.
+    truncates in one documented place. Ask for a part by name with
+    `section` and that part is used.
+
+    No rescue flag. This carried one for the case where the selectors took
+    every word, and `read` could not reach it: by the time `_choose` runs,
+    `read` has set every `chrome` to False, so the pool is never empty.
+    `_body_words` detects that case and reports it.
     """
     pool = [w for w in raw if not (body_only and w["chrome"])]
-    rescued = False
-    if not pool and body_only and raw:
-        # Everything matched the furniture filter. That is more often the
-        # filter over-reaching than a page with no body: CHROME carries
-        # substring matchers like `[class*=banner i]`, and a content wrapper
-        # named for one of them swallows the whole page. One album page lost
-        # all 261 of its words that way.
-        #
-        # It can also be a page that genuinely is nothing but furniture, and
-        # nothing here can tell the two apart, because a consent wall and a
-        # body inside a banner-classed div match the same selectors. So the
-        # words are kept and the caller is told they are unverified, which
-        # is what puts CONSENT in front of them. That is a real guard and
-        # not a complete one: it is a list of six collocations.
-        pool = list(raw)
-        rescued = True
     if not pool:
-        return [], rescued
+        return []
     if section:
         named = _named_raw(pool, section)
         if named:
-            return named, rescued
-    return pool, rescued
+            return named
+    return pool
 
 
 def _named_raw(pool, start: str):
@@ -607,11 +626,20 @@ def _within(kept, clip) -> list:
 
     A word outside the clip still has a box, and the box still points at
     somewhere on the page, so it would be kept, erased around and rendered
-    against pixels the image does not contain. The clip is a ceiling on
-    height, so what it cuts is the bottom of a very long page.
+    against pixels the image does not contain.
+
+    Both axes. The clip caps height, so it cuts the bottom of a very long
+    page, and it fixes x at 0 and width at the viewport, so it also cuts
+    whatever a horizontally overflowing page puts past the right edge. Only
+    the vertical half was asked once, which left a word on a wide `pre` with
+    a box pointing outside the capture and `render.column` has no x clamp to
+    catch it.
     """
     floor_ = clip["y"] + clip["height"]
-    return [w for w in kept if w["y"] >= clip["y"] and w["y"] + w["h"] <= floor_]
+    right = clip["x"] + clip["width"]
+    return [w for w in kept
+            if w["y"] >= clip["y"] and w["y"] + w["h"] <= floor_
+            and w["x"] >= clip["x"] and w["x"] + w["w"] <= right]
 
 
 def named_section(read: Read, start: str, cap: int = 4000):
