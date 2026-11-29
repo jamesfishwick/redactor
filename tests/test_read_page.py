@@ -438,6 +438,60 @@ class TestGalleryHeaderIsNotDuplicated:
         assert out.count("# Gallery") == 1
 
 
+class TestTheAllowlistComparison:
+    """The allowlist asks whether a node's text is in the article.
+
+    `String.includes` answered a near-enough question: case-sensitive, and
+    matching anywhere including inside a longer word.
+    """
+
+    def _off(self, html, article):
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100,
+                                                  "height": 2000})
+                page.set_content(html)
+                page.evaluate("t => { window.__redactorRead = t; }", article)
+                raw = page.evaluate(dom.EXTRACT)
+            finally:
+                browser.close()
+        return {w["t"]: w["off"] for w in raw}
+
+    def test_a_leading_capital_does_not_make_prose_furniture(self):
+        """The case the measurement turned up.
+
+        A cell repeating a sentence the article opens with a capital was
+        called furniture, because the comparison was case-sensitive and the
+        cell's own copy was lowercase.
+        """
+        article = "The quiet harbour kept its little boats asleep tonight."
+        html = ("<!doctype html><html><body><div>"
+                "<p>the quiet harbour kept its little boats asleep</p>"
+                "</div></body></html>")
+        off = self._off(html, article)
+        assert off, "EXTRACT returned nothing, so nothing was compared"
+        assert not any(off.values()), f"called furniture: {off}"
+
+    def test_a_short_node_does_not_match_inside_a_longer_word(self):
+        """`art` is not in an article that only says `particular`."""
+        article = "Nothing particular to interest me on shore."
+        html = ("<!doctype html><html><body><div>"
+                "<nav><span>art</span></nav>"
+                "<p>Nothing particular to interest me on shore.</p>"
+                "</div></body></html>")
+        off = self._off(html, article)
+        assert "art" in off, "the fixture never produced the short node"
+        assert off["art"], "a toolbar word matched inside `particular`"
+        assert not off["particular"], "the article's own word was rejected"
+
+
 class TestThePageLineIdentity:
     """`line` has to separate two elements sharing a baseline.
 

@@ -74,9 +74,21 @@ EXTRACT = r"""() => {
     //
     // Left unset where the extractor declined, so such a page falls back to
     // the selector list rather than coming back empty.
+    //
+    // Matched without regard to case and only on whole words. Plain
+    // `includes` answered a question close enough to the right one to look
+    // correct and differ: a cell reading "the quiet harbour kept its little
+    // boats" was called furniture because the paragraph holding those words
+    // opens them with a capital, and a short node matched wherever its
+    // letters fell inside a longer word.
     const read = window.__redactorRead;
     const nodeText = node.nodeValue.replace(/\s+/g, ' ').trim();
-    const offArticle = read ? !read.includes(nodeText) : false;
+    let offArticle = false;
+    if (read && nodeText) {
+      const lit = nodeText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const edge = '[^\\p{L}\\p{N}]';
+      offArticle = !new RegExp(`(^|${edge})${lit}(${edge}|$)`, 'iu').test(read);
+    }
     const furniture = !!parent.closest(CHROME);
     if (!ids.has(parent)) ids.set(parent, ids.size);
     const re = /\S+/g;
