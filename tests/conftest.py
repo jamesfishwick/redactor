@@ -23,12 +23,17 @@ its OCR stage in a broad `except`, so a browser that will not launch is
 swallowed there and the test still passes. Refusing the spawn here names the
 test that tried, which a missing binary cannot do.
 
-Mutation-tested: dropping the `via_steel`, `screenshot`, `page_html` or
-`from_image` stub from the fixtures that feed `read_page` fails the suite
-with the guard's own message. Dropping the `dom.read` stub fails on ordinary
-assertions instead, because the browser is an optional extra and the DOM
-reader returns early without it wherever it is not installed. That is the
-one of the five the guards do not speak for.
+Mutation-tested on a machine carrying both a Chrome binary and nltk's
+corpus: dropping the `via_steel`, `screenshot`, `page_html` or `from_image`
+stub from the fixtures that feed `read_page` fails the suite with the guard's
+own message. Two of those four depend on that Chrome binary existing. With
+none findable, `page_html` returns None before it spawns anything and
+`screenshot` raises into `read_page`'s broad `except`, so the stub can go
+missing there and the guards stay quiet.
+
+The fifth stub, `dom.read`, is not covered at all: the browser is an
+optional extra, and without it the DOM reader returns early rather than
+launching. Dropping that stub fails on ordinary assertions.
 """
 
 from __future__ import annotations

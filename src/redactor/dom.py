@@ -138,23 +138,32 @@ MAX_CAPTURE = 30000   # ImageMagick refuses an image taller than 32,000px
 # page has words on it. One of them was published as an erasure of a Pulitzer
 # finalist, having actually been made from the interstitial. A challenge is not
 # a short page to be skipped for thinness, it is the wrong page entirely.
+# Enumerated rather than generalised. The obvious generalisation of the three
+# "human" entries is the bare "you are human", and that is ordinary English:
+# measured, it refused an essay whose opening asked "whether you are human in
+# any sense the word still carries", which is the kind of page this erases.
+# One indefinite article is enough to need another entry, so this list is
+# incomplete by construction and every entry carries a test.
 CHALLENGE = (
     "performing security verification",
     "checking your browser",
-    "enable javascript and cookies",
-    # Three renderings rather than the bare "you are human", which is
-    # ordinary English: measured, it refused an essay whose opening asked
-    # "whether you are human in any sense the word still carries". The
-    # single phrase "verify you are human" matched none of these, which is
-    # what this list held and why a Cloudflare interstitial went through it.
+    "enable javascript",
+    "turn javascript on",
     "verifying you are human",
     "verify you are human",
     "verify that you are human",
+    "verify you are a human",
+    "you are a human",
     "just a moment",
     "access denied",
     "request blocked",
     "unusual traffic",
+    "you have been blocked",
     "are you a robot",
+    "not a robot",
+    "press and hold",
+    "incapsula incident",
+    "pardon our interruption",
 )
 
 # A consent wall is the same shape of mistake, a page that answers with words
@@ -167,12 +176,17 @@ CHALLENGE = (
 # in `_choose` and every OCR read: OCR reads the screenshot, so it takes the
 # nav, the footer and any overlay along with the page whatever the DOM
 # decided about them.
+# Matched against the wording the IAB framework actually produces. "We and
+# our partners" never appears, because the count is interpolated into it
+# ("We and our 1,438 partners"), and "store and access information" misses
+# the canonical "store and/or access information". Both were in this list
+# and neither could fire.
 CONSENT = (
-    "we and our partners",
+    "partners store",
     "manage options",
     "legitimate interest",
     "accept all cookies",
-    "store and access information",
+    "access information on a device",
     "non-essential cookies",
 )
 
@@ -704,13 +718,14 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             by_steel = Verdict()
             again = read(url, png=spare, width=width, section=section,
                          log=log, html=markup, verdict=by_steel)
-            if again is None and by_steel.refused:
-                if log:
-                    log("steel returned the wrong page too, so it is refused")
-                return None
-            if again is None:
-                if log:
-                    log("steel's markup would not read")
+            if again is None and log:
+                # Worth telling apart, because they say different things
+                # about the page: markup that will not parse is Steel's
+                # problem, and a challenge is the site declining Steel's
+                # machines in particular.
+                log("steel was given the wrong page too, so its read is "
+                    "dropped" if by_steel.refused
+                    else "steel's markup would not read")
             elif len(again.words) <= len(words or []):
                 if log:
                     log(f"steel gave {len(again.words)} words against the "
