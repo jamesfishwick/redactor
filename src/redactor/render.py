@@ -21,6 +21,7 @@ reader relies on.
 from __future__ import annotations
 
 import colorsys
+import itertools
 import re
 import subprocess
 from pathlib import Path
@@ -180,6 +181,39 @@ def _merge(ranges: list[list[int]]) -> list[list[int]]:
     return out
 
 
+def _far_gap(lines, empty_run: int) -> int:
+    """How much blank page counts as too far to reach across.
+
+    `window` and its growth both step a band at a time, and a band step is not
+    a distance: an article photo put 525 pixels between two consecutive bands,
+    which cost one step, so three lines of context reached from the poem back
+    over the image to the headline and the render came out half empty.
+
+    Measured from the page's own body text rather than assumed, because a line
+    step is a property of the type. The median gap between consecutive bands
+    is one line of leading, and `empty_run` of those is already what stops the
+    growth in band terms.
+    """
+    gaps = sorted(b[0] - a[1] for a, b in itertools.pairwise(lines))
+    if not gaps:
+        return 0
+    return max(1, gaps[len(gaps) // 2]) * empty_run
+
+
+def _reach(lines, start: int, step: int, far: int) -> int:
+    """`start + step`, stopping before any gap wider than `far`."""
+    at = start
+    for _ in range(abs(step)):
+        nxt = at + (1 if step > 0 else -1)
+        if not 0 <= nxt <= len(lines) - 1:
+            break
+        hi, lo = (at, nxt) if step < 0 else (nxt, at)
+        if lines[hi][0] - lines[lo][1] > far:
+            break
+        at = nxt
+    return at
+
+
 def window(words, keep: list[int], page_lines: int = PAGE_LINES,
            context: int = CONTEXT_LINES,
            empty_run: int = EMPTY_RUN) -> list[list[int]]:
@@ -211,7 +245,9 @@ def window(words, keep: list[int], page_lines: int = PAGE_LINES,
         return []
 
     last = len(lines) - 1
-    ranges = _merge([[max(0, n - context), min(last, n + context)] for n in at])
+    far = _far_gap(lines, empty_run)
+    ranges = _merge([[_reach(lines, n, -context, far),
+                      _reach(lines, n, context, far)] for n in at])
     budget = min(page_lines, len(lines))
     while sum(hi - lo + 1 for lo, hi in ranges) < budget:
         widened = False
@@ -224,10 +260,12 @@ def window(words, keep: list[int], page_lines: int = PAGE_LINES,
             # An end facing the edge of the image is margin, and keeps it all.
             low = empty_run // 2 if i else empty_run
             high = empty_run // 2 if i < len(ranges) - 1 else empty_run
-            if r[0] > 0 and held[0] - r[0] < low:
+            if (r[0] > 0 and held[0] - r[0] < low
+                    and lines[r[0]][0] - lines[r[0] - 1][1] <= far):
                 r[0] -= 1
                 widened = True
-            if r[1] < last and r[1] - held[-1] < high:
+            if (r[1] < last and r[1] - held[-1] < high
+                    and lines[r[1] + 1][0] - lines[r[1]][1] <= far):
                 r[1] += 1
                 widened = True
         # Either the page ran out or every end sits `empty_run` past the last

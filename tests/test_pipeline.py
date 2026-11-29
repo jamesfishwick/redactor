@@ -2411,3 +2411,69 @@ class TestTheLadderPrefersLength:
         # pair fails, so it must precede both one-line forms here.
         assert unseen.index("tanka") < unseen.index("tetrameter")
         assert len(FORMS["tanka"]) > len(FORMS["tetrameter"])
+
+
+class TestTheWindowWillNotCrossAPhoto:
+    """A band step is not a distance.
+
+    An article photo put 525 pixels between two consecutive bands, which costs
+    one step, so three lines of context reached from the poem back over the
+    image to the headline. The render came out 1,091 pixels tall with about
+    half of it blank, against 387 once the window stops at the gap.
+    """
+
+    def _page(self):
+        """Headline, a 525px hole where a photo sits, then body text."""
+        from redactor.source import Word
+        out = [Word("Headline", left=10, top=60, width=90, height=20),
+               Word("deck", left=10, top=100, width=50, height=20)]
+        # Nothing between 120 and 764: the photo.
+        for i in range(10):
+            top = 764 + i * 26
+            out.append(Word(f"body{i}", left=10, top=top, width=60, height=20))
+        return out
+
+    def test_the_window_stops_at_the_photo(self):
+        from redactor import render
+
+        words = self._page()
+        bands = render._bands(words)
+        # The poem sits in the first two body bands, so three lines of context
+        # backwards is exactly what reaches over the photo. Putting it further
+        # down made this pass with the guard removed, because the context
+        # never had to cross the gap to begin with.
+        keep = [i for i, w in enumerate(words) if w.text in ("body0", "body1")]
+        got = render.window(words, keep)
+        first = got[0][0]
+        assert bands[first][0] >= 764, (
+            f"the window reached band {first} at y{bands[first][0]}, which is "
+            f"above the photo")
+
+    def test_the_threshold_comes_from_the_page(self):
+        """A line step is a property of the type, so it is measured rather
+        than assumed."""
+        import itertools
+
+        from redactor import render
+
+        bands = render._bands(self._page())
+        far = render._far_gap(bands, render.EMPTY_RUN)
+        steps = sorted(b[0] - a[1] for a, b in itertools.pairwise(bands))
+        assert far == max(1, steps[len(steps) // 2]) * render.EMPTY_RUN
+        assert far < 525, "the photo gap is not wider than the threshold"
+
+    def test_a_page_with_no_hole_is_unchanged(self):
+        """The guard must only bite on a gap, never on ordinary leading."""
+        import itertools
+
+        from redactor import render
+        from redactor.source import Word
+
+        words = [Word(f"w{i}", left=10, top=60 + i * 26, width=60, height=20)
+                 for i in range(14)]
+        keep = [6, 7]
+        bands = render._bands(words)
+        far = render._far_gap(bands, render.EMPTY_RUN)
+        assert all(b[0] - a[1] <= far for a, b in itertools.pairwise(bands))
+        got = render.window(words, keep)
+        assert got[0][0] == 0, got
