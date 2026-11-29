@@ -81,22 +81,22 @@ Difficulty here is measured, not asserted: it is how rarely a page admits the fo
 
 <!-- measured:forms -->
 
-Measured on [https://theangrygm.com/ask-angry-journey-home/](https://theangrygm.com/ask-angry-journey-home/), 1,975 words of article.
+Measured on [https://theangrygm.com/ask-angry-journey-home/](https://theangrygm.com/ask-angry-journey-home/), 3,536 words of article.
 
-| form         | admits  | of        | shape                       |
-| ------------ | ------- | --------- | --------------------------- |
-| `quatrain`   | 0.03%   | 1,951,963 | 8/6/8/6, rhymed .A.A        |
-| `couplet`    | 0.20%   | 5,007,538 | 10/10, rhymed AA            |
-| `ballad`     | 3.52%   | 1,951,963 | 8/6/8/6, alternating stress |
-| `pentameter` | 27.18%  | 5,900,413 | 10, alternating stress      |
-| `tetrameter` | 36.86%  | 5,080,958 | 8, alternating stress       |
-| `fib`        | 100.00% | 1,116,150 | 1/1/2/3/5/8                 |
-| `cinquain`   | 100.00% | 1,587,247 | 2/4/6/8/2                   |
-| `tanka`      | 100.00% | 1,113,366 | 5/7/5/7/7                   |
-| `lune`       | 100.00% | 3,522,550 | 5/3/5                       |
-| `haiku`      | 100.00% | 3,753,727 | 5/7/5                       |
+| form         | admits  | of             | shape                       |
+| ------------ | ------- | -------------- | --------------------------- |
+| `quatrain`   |   0.03% |      7,203,028 | 8/6/8/6, rhymed .A.A        |
+| `couplet`    |   0.16% |     18,090,589 | 10/10, rhymed AA            |
+| `ballad`     |   2.92% |      7,203,028 | 8/6/8/6, alternating stress |
+| `pentameter` |  26.63% |     20,309,540 | 10, alternating stress      |
+| `tetrameter` |  36.16% |     17,255,097 | 8, alternating stress       |
+| `fib`        | 100.00% |      4,611,921 | 1/1/2/3/5/8                 |
+| `cinquain`   | 100.00% |      6,135,271 | 2/4/6/8/2                   |
+| `tanka`      | 100.00% |      4,300,257 | 5/7/5/7/7                   |
+| `lune`       | 100.00% |     12,393,100 | 5/3/5                       |
+| `haiku`      | 100.00% |     13,222,731 | 5/7/5                       |
 
-A rhymed row is a lower bound. Its figure sums the largest 25 rhyme classes on the page, and those do not cover it: function words are dropped, and so is any rhyme fewer than three distinct words share. Measured over 700 words of the copyright statute, all 243 rhyme parts sum to 1,432 couplets where the largest 25 give 1,084.
+A rhymed row is a lower bound. Its figure sums the largest 25 rhyme classes on the page, and those do not cover it: function words are dropped, and so is any rhyme fewer than three distinct words share.
 
 Regenerate with `scripts/measure.py forms https://theangrygm.com/ask-angry-journey-home/`.
 
