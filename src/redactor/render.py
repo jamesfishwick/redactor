@@ -127,8 +127,8 @@ def _runs(indices: list[int], words) -> list[list[int]]:
     return out
 
 
-def column(words, margin: int = MARGIN,
-           page_height: int = 0) -> tuple[int, int, int, int]:
+def column(words, margin: int = MARGIN, page_height: int = 0,
+           page_width: int = 0) -> tuple[int, int, int, int]:
     """The region to cover: every line of type the page put down.
 
     Coverage is all or nothing. Narrowing it to the lines the poem survives on
@@ -136,9 +136,13 @@ def column(words, margin: int = MARGIN,
     poem covered that way handed 255 of the page's 292 words back to OCR.
     What the finished image shows is a separate question, answered by `window`.
 
-    `page_height` clamps the bottom to the capture. A box reaching past it
-    crops to a 1x1 image, which ImageMagick reports as success, so a line of
-    the poem could vanish from the render with nothing raised anywhere.
+    `page_height` clamps the bottom to the capture and `page_width` the
+    right. A box reaching past either crops to a 1x1 image, which
+    ImageMagick reports as success, so a line of the poem could vanish from
+    the render with nothing raised anywhere. Only the bottom was clamped
+    once, which left a horizontally overflowing page, a wide table or a
+    `pre` that does not wrap, with the same silent failure on the other
+    axis.
     """
     placed = [w for w in words if w.placed]
     if not placed:
@@ -146,9 +150,12 @@ def column(words, margin: int = MARGIN,
     bottom = max(w.top + w.height for w in placed) + margin
     if page_height:
         bottom = min(bottom, page_height)
-    return (min(w.left for w in placed) - margin,
+    right = max(w.left + w.width for w in placed) + margin
+    if page_width:
+        right = min(right, page_width)
+    return (max(0, min(w.left for w in placed) - margin),
             max(0, min(w.top for w in placed) - margin),
-            max(w.left + w.width for w in placed) + margin,
+            right,
             bottom)
 
 
@@ -181,7 +188,7 @@ def _merge(ranges: list[list[int]]) -> list[list[int]]:
     return out
 
 
-def _far_gap(lines, empty_run: int) -> int:
+def _far_gap(lines, empty_run: int, at: list[int] | None = None) -> int:
     """How much blank page counts as too far to reach across.
 
     `window` and its growth both step a band at a time, and a band step is not
@@ -191,10 +198,26 @@ def _far_gap(lines, empty_run: int) -> int:
 
     Measured from the page's own body text rather than assumed, because a line
     step is a property of the type. The median gap between consecutive bands
-    is one line of leading, and `empty_run` of those is already what stops the
-    growth in band terms.
+    is roughly one line of leading, and `empty_run` of those is already what
+    stops the growth in band terms.
+
+    Taken over the neighbourhood the poem sits in when `at` names it, and
+    over the page only as a fallback. A page-wide median assumes one leading
+    throughout, and a dense block supplies the majority of bands as soon as
+    there is one: 15 rows at a 3px gap against 12 at 20px put the median at
+    3 and `far` at 18, below the body's own 20, so no step was allowed
+    anywhere and `window` returned a single band where PAGE_LINES asked for
+    twenty. A reference list, a code block or a nav column is enough, and
+    reading the whole article rather than one section made that the normal
+    case.
     """
-    gaps = sorted(b[0] - a[1] for a, b in itertools.pairwise(lines))
+    span = None
+    if at:
+        lo, hi = max(0, min(at) - empty_run), min(len(lines) - 1, max(at) + empty_run)
+        span = lines[lo:hi + 1]
+    gaps = sorted(b[0] - a[1] for a, b in itertools.pairwise(span or lines))
+    if not gaps:
+        gaps = sorted(b[0] - a[1] for a, b in itertools.pairwise(lines))
     if not gaps:
         return 0
     return max(1, gaps[len(gaps) // 2]) * empty_run
@@ -245,7 +268,7 @@ def window(words, keep: list[int], page_lines: int = PAGE_LINES,
         return []
 
     last = len(lines) - 1
-    far = _far_gap(lines, empty_run)
+    far = _far_gap(lines, empty_run, at)
     ranges = _merge([[_reach(lines, n, -context, far),
                       _reach(lines, n, context, far)] for n in at])
     budget = min(page_lines, len(lines))
@@ -318,16 +341,31 @@ def covered(lines, ranges, limit: int, unit: float) -> tuple[int, int]:
             min(limit, spans[-1][0] + spans[-1][1] + reach))
 
 
-def page_height(png: Path, magick: str = "magick") -> int:
-    # Judged by what it printed. A height that will not parse is reported as
+def _page_size(png: Path, magick: str, fmt: str) -> int:
+    # Judged by what it printed. A size that will not parse is reported as
     # zero either way, so the exit code adds nothing.
-    out = subprocess.run([magick, "identify", "-format", "%h", str(png)],
+    out = subprocess.run([magick, "identify", "-format", fmt, str(png)],
                          capture_output=True, text=True, errors="replace",
                          check=False)
     try:
         return int((out.stdout or "").strip().splitlines()[0])
     except (AttributeError, ValueError, IndexError):
         return 0
+
+
+def page_height(png: Path, magick: str = "magick") -> int:
+    return _page_size(png, magick, "%h")
+
+
+def page_width(png: Path, magick: str = "magick") -> int:
+    """The capture's own width, for the same reason `page_height` exists.
+
+    A box reaching past the right edge crops to 1x1 and ImageMagick calls
+    that a success, so the word vanishes from the render with nothing
+    raised. Only the bottom was clamped until a horizontally overflowing
+    page showed the other half of it.
+    """
+    return _page_size(png, magick, "%w")
 
 
 _HIST = re.compile(r"^\s*(\d+):\s*\((\d+),(\d+),(\d+)")
@@ -575,7 +613,8 @@ def _black(png: Path, words, keep, dest: Path, box, pad: int, magick: str,
 
 def _whiteout(png: Path, words, keep, dest: Path, box, pad: int, magick: str,
               seed: int | None, color: str | None,
-              limit: int = 0, band: tuple[int, int] | None = None) -> Path:
+              limit: int = 0, band: tuple[int, int] | None = None,
+              across: int = 0) -> Path:
     # Two boxes, because they answer different questions. The paper is sampled
     # from the wider one, so a page whose text runs to the edge of its column
     # still offers enough background to find a mode in. The fluid is laid over
@@ -584,7 +623,8 @@ def _whiteout(png: Path, words, keep, dest: Path, box, pad: int, magick: str,
     work = dest.parent
     fluid = color or fluid_color(page_background(png, box, magick))
     unit = text_unit(words)
-    x0, y0, x1, y1 = column(words, round(FLUID_PAD * unit), page_height=limit)
+    x0, y0, x1, y1 = column(words, round(FLUID_PAD * unit), page_height=limit,
+                            page_width=across)
     if band:
         y0, y1 = max(y0, band[0]), min(y1, band[1])
     w, h = x1 - x0, y1 - y0
@@ -665,13 +705,15 @@ def erase(png: Path, words, keep: list[int], dest: Path,
         raise ValueError(f"unknown style {style!r}; expected one of {STYLES}")
     unit = text_unit(words)
     limit = page_height(png, magick)
-    box = column(words, round(MARGIN * unit), page_height=limit)
+    across = page_width(png, magick)
+    box = column(words, round(MARGIN * unit), page_height=limit,
+                 page_width=across)
     ranges = window(words, keep)
     band = covered(_bands(words), ranges, limit, unit)
     if style == "whiteout":
         out = _whiteout(png, words, keep, dest, box,
                         round(max(pad, 7) * unit), magick, seed, color, limit,
-                        band)
+                        band, across)
     else:
         out = _black(png, words, keep, dest, box, round(pad * unit), magick,
                      band)

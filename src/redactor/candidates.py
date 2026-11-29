@@ -277,6 +277,14 @@ class Space:
         # not grow for it: the class each line must end on is fixed before the
         # table is built, and checked when a line completes. Enumerating one
         # table per candidate class is what makes that affordable.
+        # Refused in both directions. Weights without an ask raise below,
+        # and an ask without weights was accepted and inert: the caller got
+        # a uniform draw reported as a weighted one, which is the failure
+        # `_draws_weighted` records from keying on the batch size.
+        if ask and weights is None:
+            raise ValueError(
+                f"ask={ask} given with no weights, so the draw would be "
+                f"uniform; pass weights too or drop the ask")
         self.scheme = scheme
         self.parts = parts or {}
         if scheme:
@@ -302,8 +310,17 @@ class Space:
         return want is not None and self.ends[i] == want
 
     def _fits(self, i, ln, u) -> bool:
-        """Does word i's stress match the pattern at this offset?"""
-        if self.pattern is None:
+        """Does word i's stress match the pattern at this offset?
+
+        The `ln` clause is what makes `Enumerator._fits` the same test
+        rather than nearly it. Without it a form with more lines than its
+        meter has parts indexed off the end: the enumerator answered 0
+        where this raised IndexError. Nothing asserted that FORMS and
+        METERS agree, and this PR derives RUNGS from FORMS, so a new form
+        is climbed automatically and one missing slash would have reached
+        the unattended run as a crash.
+        """
+        if self.pattern is None or ln >= len(self.pattern):
             return True
         pat = self.pattern[ln]
         st = self.stress[i]

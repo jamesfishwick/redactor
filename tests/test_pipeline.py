@@ -859,6 +859,20 @@ class TestWeightedDraw:
         assert Space(w, (5, 7, 5), max_runs=2).count() == \
             Enumerator(w, (5, 7, 5), max_runs=2).count()
 
+    def test_an_ask_without_weights_is_refused(self):
+        """The guard was one-sided. Weights with no ask raise; an ask with
+        no weights was accepted and inert, so the caller asked to be
+        weighted and got a uniform draw with nothing said."""
+        import pytest
+
+        from redactor.candidates import Space
+        w = self._page()
+        # The pair together is fine, which is what makes the refusal narrow.
+        from redactor import weigh
+        Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1)
+        with pytest.raises(ValueError, match="no weights"):
+            Space(w, (5, 7, 5), max_runs=2, ask=60)
+
     def test_weights_leave_the_count_exact(self):
         """The gallery prints this number, so weighting must not touch it."""
         from redactor import weigh
@@ -1188,6 +1202,120 @@ class TestTheConstraintsTheCodeArguesFor:
         assert render._runs([0, 1], one) == [[0, 1]]
 
 
+class TestFormsAndMetersAgree:
+    """`Space._fits` and `Enumerator._fits` are the same test only while
+    every metered form's meter has one part per line.
+
+    Nothing asserted it, and this branch derives RUNGS from FORMS, so a new
+    form is climbed automatically. One missing slash would have reached the
+    unattended run as an IndexError from inside the table build.
+    """
+
+    def test_every_meter_has_one_part_per_line(self):
+        from redactor.prosody import FORMS, METERS
+
+        assert METERS, "no metered forms, so this guards nothing"
+        for name, meter in METERS.items():
+            assert name in FORMS, f"{name} has a meter and no form"
+            assert len(meter.split("/")) == len(FORMS[name]), (
+                f"{name}: {len(FORMS[name])} lines against "
+                f"{len(meter.split('/'))} meter parts")
+
+    def test_a_short_meter_is_refused_rather_than_raising(self):
+        """Both classes answer, and they answer the same."""
+        from redactor.candidates import Enumerator, Space
+
+        w = words(MOBY)
+        assert (Enumerator(w, (4, 4), max_runs=2, meter="01").count()
+                == Space(w, (4, 4), max_runs=2, meter="01").count())
+
+
+class TestFarGapIsLocal:
+    """A page-wide median assumes one leading, and a dense block beats it."""
+
+    def _rows(self, n, gap, start=0, height=12):
+        out, y = [], start
+        for _ in range(n):
+            out.append([y, y + height])
+            y += height + gap
+        return out
+
+    def test_a_dense_block_does_not_set_the_gap_for_the_body(self):
+        """15 tight rows against 12 body rows put the median at 3 and `far`
+        at 18, under the body's own 20, so no step was permitted anywhere
+        and the window collapsed to one band."""
+        tight = self._rows(15, 3)
+        body = self._rows(12, 20, start=tight[-1][1] + 200)
+        lines = tight + body
+        at = list(range(len(tight), len(lines)))     # the poem sits in the body
+        page = render._far_gap(lines, render.EMPTY_RUN)
+        local = render._far_gap(lines, render.EMPTY_RUN, at)
+        assert page < 20 * render.EMPTY_RUN, (
+            "the fixture does not reproduce the page-wide collapse")
+        assert local >= 20 * render.EMPTY_RUN, (
+            f"local gap {local} still below the body leading")
+
+    def test_window_keeps_its_budget_on_a_two_population_page(self):
+        """The call site, not just the function.
+
+        `window` passing the poem's own bands is what makes the local
+        median reach the code. Reverting that one argument put `far` back
+        at the page-wide 18, under the body's 20, so no step was allowed
+        and the window came back as a single band.
+        """
+        from redactor.source import Word
+
+        ws, y = [], 0
+        for _ in range(15):                 # a dense block: gap 3
+            ws.append(Word("x", left=10, top=y, width=20, height=12))
+            y += 15
+        y += 200
+        body_from = len(ws)
+        for _ in range(12):                 # the article: gap 20
+            ws.append(Word("x", left=10, top=y, width=20, height=12))
+            y += 32
+        keep = [body_from + 5, body_from + 6]
+        shown = sum(hi - lo + 1 for lo, hi in render.window(ws, keep))
+        # The poem sits in the 12 body bands and the dense block is 200px
+        # away, so those 12 are everything reachable. Taking the median over
+        # the page instead puts `far` at 18 against the body's own gap of
+        # 20, which blocks every step and leaves the 2 bands the poem is
+        # already on. Asserting more than one passed both.
+        assert shown >= 10, f"only {shown} bands reached from the poem"
+
+    def test_one_leading_gives_the_same_answer_either_way(self):
+        """The local median must not change a page that has one population."""
+        lines = self._rows(20, 14)
+        at = [8, 9, 10]
+        assert (render._far_gap(lines, render.EMPTY_RUN)
+                == render._far_gap(lines, render.EMPTY_RUN, at))
+
+
+class TestColumnClampsBothAxes:
+    """A box past either edge crops to 1x1 and ImageMagick calls it success."""
+
+    def _words(self, *boxes):
+        from redactor.source import Word
+        return [Word("w", left=x, top=y, width=w, height=h)
+                for x, y, w, h in boxes]
+
+    def test_the_right_edge_is_clamped_to_the_capture(self):
+        ws = self._words((10, 10, 40, 12), (1050, 10, 300, 12))
+        _x0, _y0, x1, _y1 = render.column(ws, margin=5, page_width=1100)
+        assert 1050 + 300 + 5 > 1100, "the fixture must overflow"
+        assert x1 == 1100
+
+    def test_an_unclamped_call_is_unchanged(self):
+        ws = self._words((10, 10, 40, 12), (1050, 10, 300, 12))
+        _x0, _y0, x1, _y1 = render.column(ws, margin=5)
+        assert x1 == 1355
+
+    def test_the_bottom_is_still_clamped(self):
+        ws = self._words((10, 10, 40, 12), (10, 9000, 40, 12))
+        _x0, _y0, _x1, y1 = render.column(ws, margin=5, page_height=5000)
+        assert y1 == 5000
+
+
 class TestHalo:
     """The paper left around a kept run must not uncover its neighbours."""
 
@@ -1257,6 +1385,23 @@ class TestHalo:
               Word("link", left=148, top=10, width=40, height=12, line="A-10")]
         _, _, right, _ = render._halo([0], ws, pad=20)
         assert right <= 148, f"halo reached {right}, neighbour starts at 148"
+
+    def test_a_word_on_another_row_does_not_clamp_the_side_pad(self):
+        """What `beside` is for, and what the companion test could not see.
+
+        The companion put both words at top=10, the same row, so they
+        overlap vertically under the filter and without it. Replacing
+        `beside` with every placed word left the suite green. A word on a
+        genuinely different row cannot be uncovered by padding sideways, so
+        it must not bind, and only a fixture that separates the rows can
+        tell the two versions apart.
+        """
+        ws = [Word("kept", left=100, top=40, width=40, height=12, line="P-40"),
+              Word("above", left=148, top=10, width=40, height=12, line="P-10")]
+        assert ws[0].top >= ws[1].top + ws[1].height, "the rows must not overlap"
+        assert ws[1].left - (ws[0].left + ws[0].width) < 20, "and must be close"
+        _, _, right, _ = render._halo([0], ws, pad=7)
+        assert right == 147, "a word on another row clamped the side pad"
 
     def test_a_different_line_well_clear_still_gets_the_full_pad(self):
         """The widened clamp must not shrink a pad that had room.
@@ -2735,14 +2880,15 @@ class TestTheWindowWillNotCrossAPhoto:
     def test_the_threshold_comes_from_the_page(self):
         """A line step is a property of the type, so it is measured rather
         than assumed."""
-        import itertools
 
         from redactor import render
 
         bands = render._bands(self._page())
         far = render._far_gap(bands, render.EMPTY_RUN)
-        steps = sorted(b[0] - a[1] for a, b in itertools.pairwise(bands))
-        assert far == max(1, steps[len(steps) // 2]) * render.EMPTY_RUN
+        # The behavioural assertion is the next line. Recomputing the
+        # function's own body here could not fail for any median, which is
+        # why it missed the two-population collapse entirely.
+        assert far > 0
         assert far < 525, "the photo gap is not wider than the threshold"
 
     def test_a_page_with_no_hole_is_unchanged(self):
