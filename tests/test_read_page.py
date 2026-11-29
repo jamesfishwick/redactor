@@ -1054,6 +1054,123 @@ class TestSteelsRefusalCostsSteelsRead:
         assert not any("its read is dropped" in m for m in said)
 
 
+# One page per phrase. The list is incomplete by construction, so what can
+# be held mechanically is that no phrase sits in it untested: thirteen of
+# seventeen survived individual deletion before this, and two matched no
+# wording any vendor emits.
+CHALLENGE_SAMPLES = {
+    "performing security verification":
+        "example.com is performing security verification before you continue",
+    "checking your browser": "Checking your browser before accessing the site",
+    "enable javascript": "Please enable JavaScript and cookies to continue",
+    "turn javascript on": "Please turn JavaScript on and reload the page",
+    "verifying you are human": "Verifying you are human This may take a few seconds",
+    "verify you are human": "Please verify you are human to continue",
+    "verify that you are human": "We need to verify that you are human",
+    "just a moment": "Just a moment while we check your connection",
+    "access denied": "Access Denied You do not have permission to view this page",
+    "request blocked": "Request blocked by the network security policy",
+    "unusual traffic": "Our systems have detected unusual traffic from your network",
+    "you have been blocked": "Sorry you have been blocked from this website",
+    "are you a robot": "Are you a robot Confirm below to continue reading",
+    "i'm not a robot": "Before you continue tick the box I'm not a robot",
+    "press and hold to confirm": "Press and Hold to confirm before continuing",
+    "incapsula incident": "Request unsuccessful Incapsula incident ID 1234-5678",
+    "pardon our interruption": "Pardon Our Interruption as you were browsing",
+}
+
+CONSENT_SAMPLES = {
+    "partners store":
+        "We and our 1,438 partners store and use personal data on your device",
+    "manage options": "Manage options and continue to the site",
+    "legitimate interest": "Some partners process data under legitimate interest",
+    "accept all cookies": "Accept all cookies to continue reading this article",
+    "access information on a device":
+        "Some vendors access information on a device to build a profile",
+    "non-essential cookies": "Reject non-essential cookies and continue",
+}
+
+
+class TestEveryPhraseCarriesAPage:
+    @pytest.mark.parametrize("phrase,page", sorted(CHALLENGE_SAMPLES.items()))
+    def test_a_challenge_phrase_refuses_the_page_that_says_it(
+            self, phrase, page):
+        assert dom.is_challenge(page.split()), phrase
+
+    @pytest.mark.parametrize("phrase,page", sorted(CONSENT_SAMPLES.items()))
+    def test_a_consent_phrase_refuses_the_wall_that_says_it(
+            self, phrase, page):
+        assert dom.is_challenge(page.split(), consent=True), phrase
+        # And only under `consent`, or the collocation would be refusing
+        # ordinary prose on every read.
+        assert not dom.is_challenge(page.split()), phrase
+
+    def test_no_challenge_phrase_is_added_without_a_page(self):
+        assert set(dom.CHALLENGE) == set(CHALLENGE_SAMPLES)
+
+    def test_no_consent_phrase_is_added_without_a_page(self):
+        assert set(dom.CONSENT) == set(CONSENT_SAMPLES)
+
+    @pytest.mark.parametrize("phrase,page", sorted(CHALLENGE_SAMPLES.items())
+                             + sorted(CONSENT_SAMPLES.items()))
+    def test_a_page_demonstrates_only_its_own_phrase(self, phrase, page):
+        # Otherwise the pairing proves the dict has a key rather than that
+        # the key does any work: four samples carried a second phrase from
+        # the same list, so deleting either left the parametrised case
+        # passing on the other one.
+        others = [p for p in (*dom.CHALLENGE, *dom.CONSENT) if p != phrase]
+        text = " ".join(page.split()).lower()
+        assert phrase in text
+        assert [p for p in others if p in text] == []
+
+
+class TestWhatTheNarrowWindowCosts:
+    """The false positives these lists do have, recorded rather than found.
+
+    Both are pre-existing phrases and both are ordinary English. They only
+    fire in the opening words, which is the whole argument for the window.
+    """
+
+    @pytest.mark.parametrize("opening", [
+        "He waited just a moment before answering the question",
+        "Access denied the report said and nobody could say who had denied it",
+    ])
+    def test_an_opening_that_says_one_is_refused(self, opening):
+        assert dom.is_challenge(opening.split())
+
+    @pytest.mark.parametrize("opening", [
+        "She pressed and held the shutter open in the failing light",
+        "I thought I would sail about a little and see the watery world",
+        "The whole essay turns on whether you are human in any sense",
+        # Each of these was refused by an entry added to catch a real
+        # interstitial. "a human being" is not a corner of English, and the
+        # cost is total: a refusal stops all three readers.
+        "Nobody doubts you are a human being with a history and a body",
+        "What the chapter argues is that you are a human animal first",
+        "The point I want to make is that a person is not a robot",
+        "The press and hold gesture was new to the iPhone that year",
+    ])
+    def test_prose_the_lists_leave_alone(self, opening):
+        assert not dom.is_challenge(opening.split())
+
+
+class TestTheRescueLogCountsBothThings:
+    def test_it_separates_what_matched_from_what_was_kept(
+            self, monkeypatch, tmp_path):
+        # A long page draws one section, so the two numbers differ and the
+        # line cannot report one of them twice. With both the same, calling
+        # the matched pool the kept words was free to reinstate.
+        raw = [{"t": f"w{i}", "x": 10, "y": i * 20, "w": 40, "h": 12,
+                "chrome": True, "tag": "P", "sec": i // 200}
+               for i in range(400)]
+        probe = TestReadReportsItsVerdict()
+        got, _, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        assert len(got.words) < len(raw), "a section has to have been drawn"
+        assert any(f"every one of {len(raw)} words" in m for m in said)
+        assert any(f"the {len(got.words)} kept here" in m for m in said)
+
+
 class TestTheReaderRunsWithoutALog:
     """`log` is diagnostics. No branch may depend on being handed one.
 
