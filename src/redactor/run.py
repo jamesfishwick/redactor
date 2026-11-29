@@ -34,10 +34,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "an opaque bar")
     # The brush texture and torn edges are drawn from this, so two runs of
     # the same page differ without it. Unset means a fresh one each time,
-    # which is what an agent publishing once an hour wants.
+    # which is what an unattended run wants.
     p.add_argument("--seed", type=int,
-                   help="make the whole run reproducible: the section read, "
-                        "the candidates drawn, and the brushwork")
+                   help="make the whole run reproducible: the candidates "
+                        "drawn and the brushwork")
     p.add_argument("--fluid", metavar="COLOR",
                    help="override the whiteout color; by default it is mixed "
                         "from the page")

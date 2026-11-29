@@ -58,7 +58,7 @@ def weights(words, function_weight: float = FUNCTION_WEIGHT,
     and using it set the denominator so high that rarity stopped separating the
     words the sampler actually chooses between. On a page of 900 `the`, 50
     `agent` and 2000 distinct tokens, `agent` weighed 0.9727 against 1.0000 for
-    a word used once, a gap of 2.7% against the eightfold step density applies.
+    a word used once, a gap of 2.7% against the fourfold step density applies.
     Against the content scale it weighs 0.5000, so the content words on that
     page span the twofold range the floor is set to give them.
     """

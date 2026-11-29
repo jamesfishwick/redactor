@@ -148,8 +148,10 @@ kept.
 The parser rejects a real share of what reaches it, so stopping dead on the
 deadline returns nothing whenever the best-weighted candidate is one of the
 rejects. Ten candidates, not ten parses: each one costs a parse per line of its
-form, so a ballad spends forty. A ten-word line measures 37.8ms here, which
-puts the worst case in the low seconds against a ninety second rung.
+form, so a ballad spends forty. A parse is milliseconds against microseconds
+for everything else around it, and forty of them land in the low seconds
+against a rung budget measured in tens. The ratio is the claim, since the
+milliseconds are the measuring machine's.
 """
 
 

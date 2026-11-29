@@ -50,10 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
-    # One generator for every draw the derivation makes, so `--seed` reaches
-    # all of them. It used to reach only the arbitrary pick and the brush
-    # texture while the candidate draw ran unseeded, and three runs of the
-    # documented deterministic invocation gave two poems.
+    # The candidate draw reads this one. The render, the arbitrary pick and
+    # the fluid mix each build their own from `args.seed`, so one seed
+    # reaches every draw by two routes rather than by one generator. Before
+    # this the climb ran unseeded and three runs of the documented
+    # deterministic invocation gave two poems.
     rng = random.Random(args.seed)
     form = FORMS.get(args.form) if args.form != "auto" else None
 

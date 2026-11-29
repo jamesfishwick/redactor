@@ -118,9 +118,11 @@ def forms_table(url: str) -> str:
             # its last word has exactly one rhyming part, but the classes do
             # not cover the space: `rhyme_classes` drops function words and
             # any part with fewer than three distinct words, and only the
-            # largest RHYME_TRIES of what survives is summed. Measured over
-            # 700 words of the copyright statute, every one of the 243 parts
-            # sums to 1,432 couplets and these 25 give 1,084, or 75.7%.
+            # largest RHYME_TRIES of what survives is summed. Measured on
+            # the first 700 words of chapter 1 of Title 17 at
+            # <https://www.law.cornell.edu/uscode/text/17>, couplet,
+            # max_runs=2: all 243 rhyme parts sum to 1,432 and the classes
+            # this sums over give 1,084, which is 75.7% of them.
             admits = sum(
                 Space(words, form, max_runs=2, meter=METERS.get(name),
                       scheme=scheme, parts={"A": part}).count()

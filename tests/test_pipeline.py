@@ -1029,7 +1029,8 @@ class TestShortlist:
         space = FakeSpace()
         got = ladder._draw(space, words, patterns=None, scheme=None, sample=1,
                            max_draws=100, deadline=float("inf"), rng=None)
-        assert space.asked == [10], "drew the shortlist, not the pool"
+        assert space.asked == [ladder.OVERSAMPLE * 1], \
+            "drew the shortlist, not the pool"
         assert got[0].lines == ((1, 3),), "kept the dull pair over the vivid one"
 
 
@@ -1088,7 +1089,7 @@ class TestFluidColor:
 
 
 class TestTheConstraintsTheCodeArguesFor:
-    """Three rules the modules explain at length and nothing exercised.
+    """Four rules the modules explain at length and nothing exercised.
 
     Mutation testing found each of these: deleting the page-line check in
     `Space.sample`, making `Space._closes` return True always, making
@@ -2367,7 +2368,7 @@ class TestAskIsRequiredWithWeights:
 
 
 class TestDeadlineGrace:
-    def test_a_rejected_best_candidate_does_not_empty_the_rung(self):
+    def test_a_rejected_best_candidate_does_not_empty_the_rung(self, monkeypatch):
         """Checking the clock after the append is not enough on its own. The
         parser rejects a real share of what reaches it, so when the
         best-weighted candidate is one of those the break still fired on an
@@ -2407,17 +2408,15 @@ class TestDeadlineGrace:
             calls.append(1)
             return real() + (0.0 if len(calls) <= 1 else 1e6)
 
-        old_scans, old_viol = ladder.scans, ladder.violations
-        ladder.scans = lambda line, pat: True
-        ladder.violations = violations
-        ladder.time.monotonic = clock
-        try:
-            got = ladder._draw(Pool(), words, patterns=["01", "01"], scheme=None,
-                               sample=60, max_draws=400,
-                               deadline=real() + 90, rng=None)
-        finally:
-            ladder.time.monotonic = real
-            ladder.scans, ladder.violations = old_scans, old_viol
+        # monkeypatch, because `ladder.time` is the real `time` module and
+        # the assignment used to sit outside the try. A failure between the
+        # two left the whole process with a patched clock.
+        monkeypatch.setattr(ladder, "scans", lambda line, pat: True)
+        monkeypatch.setattr(ladder, "violations", violations)
+        monkeypatch.setattr(ladder.time, "monotonic", clock)
+        got = ladder._draw(Pool(), words, patterns=["01", "01"], scheme=None,
+                           sample=60, max_draws=400,
+                           deadline=real() + 90, rng=None)
         assert got, "a rejected best candidate emptied the rung"
         assert len(seen) <= 2 * (ladder.DEADLINE_GRACE + 1), (
             f"the grace is unbounded: {len(seen)} lines parsed after the deadline")
@@ -2501,21 +2500,17 @@ class TestTheMetreGatesReject:
         assert {c.lines for c in got} == {good}, (
             f"the parser gate let {len(got)} candidates through")
 
-    def test_the_shortlist_is_cut_to_the_sample(self):
+    def test_the_shortlist_is_cut_to_the_sample(self, monkeypatch):
         """`return pool` without the slice handed the ranker the whole 10x
         pool, which is the cost the shortlist exists to bound."""
         from redactor import ladder
 
         many = [((i,), ((i + 1) % 6,)) for i in range(6)]
         space = self._space([many])
-        ladder_scans = ladder.scans
-        ladder.scans = lambda line, pat: True
-        try:
-            got = ladder._draw(space, self._words(), patterns=None, scheme=None,
-                               sample=2, max_draws=40,
-                               deadline=float("inf"), rng=None)
-        finally:
-            ladder.scans = ladder_scans
+        monkeypatch.setattr(ladder, "scans", lambda line, pat: True)
+        got = ladder._draw(space, self._words(), patterns=None, scheme=None,
+                           sample=2, max_draws=40,
+                           deadline=float("inf"), rng=None)
         assert len(got) == 2, f"the shortlist came back {len(got)} long"
 
     def test_the_violation_threshold_is_the_gate(self):
@@ -2631,9 +2626,11 @@ class TestDocstringFiguresReproduce:
         assert round(100 * all_arith / all_total, 2) == 8.01
 
         # And read the figures back out of the docstring itself. Asserting the
-        # computation alone left the prose free to drift from it: changing the
-        # 3,216 in the docstring to anything at all passed the whole suite,
-        # which is the drift this test was added to prevent.
+        # computation alone left the prose free to drift from it: changing
+        # a figure in the docstring to anything at all passed the whole
+        # suite, which is the drift this test was added to prevent. The
+        # anecdote named the figure it was found on and that figure has
+        # since moved, so naming one here would drift the same way.
         from redactor import ladder
 
         doc = " ".join(ladder._mean_weight.__doc__.split())

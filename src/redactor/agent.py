@@ -163,7 +163,7 @@ def erase_page(url: str, *, out: Path, runs: int = 2,
 
     `rng` is the climb's, which is the only draw left here now that the read
     returns the whole article rather than one section of it. Leaving it None
-    draws unseeded, which is what the hourly run wants and also means that
+    draws unseeded, which is what an unattended caller wants and means that
     run's poem cannot be derived again from its URL alone.
     """
     from . import dom, ladder

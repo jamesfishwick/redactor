@@ -211,11 +211,18 @@ class Verdict:
     refused: bool = False
 
 
-# A ceiling on render cost, not on what any tool will accept. ImageMagick's
-# own height limit is 36 petapixels and Chrome screenshots 40,000px without
-# complaint; the comment here used to say ImageMagick refused anything over
-# 32,000px, which is wrong. What a tall capture costs is time: one motion
-# blur runs 36s at 16,000px, 69s at 30,000 and 94s at 40,000.
+# A ceiling on render cost rather than on what a tool will accept. Neither
+# ImageMagick nor Chrome refuses a capture this tall. The height limit is a
+# local resource setting rather than a property of either, and both handled
+# 40,000px on the machine this was measured on.
+#
+# What a tall capture costs is time, roughly in proportion: one motion blur
+# over 40,000px took about 2.6 times what the same blur took over 16,000.
+# The ratio is the claim, since the seconds would be this machine's.
+#
+# 30,000 is a budget rather than a measurement, so moving it is a decision
+# about how long a render may take. `_within` drops whatever falls past it,
+# so raising it buys page and lowering it drops words.
 MAX_CAPTURE = 30000
 
 # A site that declines automated access still answers with a page, and that
@@ -389,11 +396,12 @@ def _page_lines(boxes, gap_ratio: float = LINE_GAP) -> list[str]:
     or an emphasis inside a paragraph is its own element, so two words a
     reader sees four pixels apart were two runs.
 
-    Measured over four pages, the pairs the element rule split had the same
-    gaps as the pairs it joined, 0 to 5 pixels against 3 to 14, because they
-    are all ordinary word spaces and the split was a tag boundary. So the
-    question is asked of the ink: do these two boxes share a row, and is
-    what lies between them a space rather than a column.
+    Measured over four cached pages, the pairs the element rule split ran 0
+    to 5 pixels apart and the pairs it joined 3 to 14. Both populations are
+    ordinary word spaces against a median word height of 16 to 18, and the
+    split fell on a tag boundary rather than on anything the page shows. So
+    the question is asked of the ink: do these two boxes share a row, and is
+    what lies between them a space or a column.
 
     Takes boxes rather than words so it can be checked without a browser.
     """
@@ -408,9 +416,11 @@ def _page_lines(boxes, gap_ratio: float = LINE_GAP) -> list[str]:
             # line starts below this one and fails it.
             row = y < py + ph and y + h > py
             gap = x - (px + pw)
-            # Boxes overlap by a pixel or two often enough to matter, so a
-            # small negative gap is still a space. A large one means the
-            # next word starts back before this one, which is a new column.
+            # Boxes overlap often enough to matter, so a negative gap is
+            # still a space. Half the word height is the allowance, which is
+            # 8 or 9 pixels at the median measured here, and a gap past it
+            # means the next word starts back before this one began, which
+            # is a wrap or a column rather than a space.
             if not (row and -tall / 2 <= gap <= tall * gap_ratio):
                 n += 1
         ids.append(f"r{n}")
@@ -589,8 +599,12 @@ def _choose(raw, body_only: bool, section: str):
     page could make never existed.
 
     Nothing is cut here now. `Space.MAX_WORDS` is the real ceiling and it
-    truncates in one documented place. Ask for a part by name with
-    `section` and that part is used.
+    truncates in one documented place. At that cap a weighted tanka table
+    took tens of seconds and under 100MB to build on the machine this was
+    measured on, against `ladder.climb`'s own per-rung budget, so the cost
+    is bounded by a rung timing out rather than by anything here. Cells per
+    word vary about threefold across the forms, so that is a tanka figure.
+    Ask for a part by name with `section` and that part is used.
 
     No rescue flag. This carried one for the case where the selectors took
     every word, and `read` could not reach it: by the time `_choose` runs,
@@ -629,8 +643,6 @@ def _named_raw(pool, start: str):
     return pool[begin:end]
 
 
-# Where the enumerator stops reading. A section longer than this is rendered
-# and then truncated, so the words past it cost time and buy nothing.
 def _clip(kept, width: int) -> dict:
     top = max(0, min(w["y"] for w in kept) - 60)
     bottom = max(w["y"] + w["h"] for w in kept) + 60
