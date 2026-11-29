@@ -18,22 +18,18 @@ connect is refused. No reader in this repo takes either path. They are
 listed because a future one might, and because a guard is easier to trust
 when it says what it does not do.
 
-Taking the binaries away instead is not enough on its own: `read_page` wraps
-its OCR stage in a broad `except`, so a browser that will not launch is
-swallowed there and the test still passes. Refusing the spawn here names the
-test that tried, which a missing binary cannot do.
+Taking the binaries away instead is not enough on its own. `read` wraps the
+whole browser session in a broad `except`, so a browser that will not launch
+is swallowed there and the test still passes. Refusing the spawn here names
+the test that tried, which a missing binary cannot do.
 
-Mutation-tested on a machine carrying both a Chrome binary and nltk's
-corpus: dropping the `via_steel`, `screenshot`, `page_html` or `from_image`
-stub from the fixtures that feed `read_page` fails the suite with the guard's
-own message. Two of those four depend on that Chrome binary existing. With
-none findable, `page_html` returns None before it spawns anything and
-`screenshot` raises into `read_page`'s broad `except`, so the stub can go
-missing there and the guards stay quiet.
+Mutation-tested on a machine carrying nltk's corpus: dropping the
+`via_steel` stub from the fixtures that feed `read_page` fails the suite
+with the guard's own message.
 
-The fifth stub, `dom.read`, is not covered at all: the browser is an
+The other stub, `dom.read`, is not covered at all. The browser is an
 optional extra, and without it the DOM reader returns early rather than
-launching. Dropping that stub fails on ordinary assertions.
+launching, so dropping that stub fails on ordinary assertions instead.
 """
 
 from __future__ import annotations
@@ -47,8 +43,8 @@ import pytest
 class EscapedTheSuite(BaseException):
     """A test reached outside the machine, and nothing may catch it.
 
-    Deliberately not an `Exception`. `read_page` wraps its OCR stage in
-    `except Exception`, and `read` wraps the whole browser session in one, so
+    Deliberately not an `Exception`. `read` wraps the whole browser session
+    in `except Exception`, and `read_page` wraps its Steel stage in one, so
     a guard raising anything ordinary is swallowed by the code it is
     watching and the test goes green anyway. Measured: both guards below
     fired and both were absorbed before pytest saw them.
