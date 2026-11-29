@@ -492,16 +492,66 @@ class TestTheAllowlistComparison:
         assert not off["particular"], "the article's own word was rejected"
 
 
-class TestThePageLineIdentity:
-    """`line` has to separate two elements sharing a baseline.
+class TestPageLinesAreGroupedByInk:
+    """A line is a stretch of ink a reader sees unbroken.
 
-    Contiguity is judged on it in three places: the table, the sampler and
-    the render. Dropping the tag from the id left the whole suite green
-    while changing the contiguity structure of every page that sets an
-    inline element inside a paragraph.
+    Contiguity decides which poems exist, so what counts as one line is
+    load-bearing. Two earlier answers asked the DOM: keying on the tag name
+    joined two table cells, and keying on the element split a paragraph
+    wherever an anchor or an emphasis fell inside it.
     """
 
-    def test_an_inline_element_takes_its_own_line_id(self, tmp_path):
+    def test_a_small_gap_on_one_row_is_one_line(self):
+        assert len(set(dom._page_lines([
+            (10, 10, 30, 16), (44, 10, 30, 16), (78, 10, 30, 16),
+        ]))) == 1
+
+    def test_a_column_gap_on_one_row_is_two(self):
+        ids = dom._page_lines([(10, 10, 30, 16), (300, 10, 30, 16)])
+        assert ids[0] != ids[1]
+
+    def test_the_next_row_is_a_new_line(self):
+        ids = dom._page_lines([(10, 10, 30, 16), (10, 40, 30, 16)])
+        assert ids[0] != ids[1]
+
+    def test_a_word_below_and_just_right_is_a_new_line(self):
+        """Wrapped text runs back to the margin, so the gap alone catches
+        it and makes the row test look redundant. It is not. A short
+        heading followed by body text that starts a few pixels past where
+        the heading ended gives a gap of a word space across two rows, and
+        the gap test passes it. Dropping the row check left the suite
+        green.
+        """
+        ids = dom._page_lines([(10, 10, 30, 16), (44, 40, 30, 16)])
+        assert 44 - 40 <= 16, "the fixture must sit inside the gap allowance"
+        assert ids[0] != ids[1]
+
+    def test_boxes_overlapping_by_a_pixel_still_join(self):
+        """Measured gaps ran as low as -1, so a hard floor of zero split
+        pairs the page sets as one word space."""
+        assert len(set(dom._page_lines([(10, 10, 30, 16),
+                                        (39, 10, 30, 16)]))) == 1
+
+    def test_the_threshold_scales_with_the_type(self):
+        """The same 12 pixels, read two ways.
+
+        At 40px type it is a word space. At 4px type it is three times the
+        line height, which is a column. A fixed pixel threshold answers
+        both the same and is wrong about one of them.
+        """
+        big = dom._page_lines([(10, 10, 30, 40), (52, 10, 30, 40)])
+        small = dom._page_lines([(10, 10, 8, 4), (30, 10, 8, 4)])
+        assert big[0] == big[1]
+        assert small[0] != small[1]
+
+    def test_an_inline_element_does_not_break_the_line(self, tmp_path):
+        """The cost the element rule was paying.
+
+        An anchor or an emphasis inside a paragraph is its own element, so
+        two words a reader sees four pixels apart were charged as two runs.
+        Over four pages, every pair split that way had the same gap as the
+        pairs that were joined.
+        """
         import pytest
         pytest.importorskip("playwright")
 
@@ -516,25 +566,22 @@ class TestThePageLineIdentity:
         page.write_text(html)
         got = dom.read(f"file://{page}", tmp_path / "p.png", body_only=False)
         assert got is not None, "the fixture page did not read at all"
-        ws = got.words
-        assert any(x.text == "lantern" for x in ws), "the <em> text was dropped"
-
-        rows: dict[int, set[str]] = {}
-        for x in ws:
-            rows.setdefault(x.top, set()).add(x.line)
-        shared = [tops for tops, ids in rows.items() if len(ids) > 1]
-        assert shared, (
-            "no baseline carried two line ids, so the fixture never put the "
-            "<em> beside the paragraph text and this proves nothing")
+        at = {x.text: x for x in got.words}
+        for want in ("counted", "every", "lantern", "he"):
+            assert want in at, f"{want!r} did not survive the read"
+        # The <em> opens after `counted` and closes before `he`, so both
+        # boundaries are inside one visual line.
+        assert at["counted"].top == at["every"].top, "the fixture wrapped"
+        assert at["counted"].line == at["every"].line
+        assert at["lantern"].line == at["he"].line
 
     def test_two_cells_of_one_row_are_two_lines(self, tmp_path):
-        """A tag name is not an element identity.
+        """The error the gap rule still has to refuse.
 
-        Both cells of a table row are TD on one baseline, so a tag-and-y key
-        called them the same line and a single run joined the last word of
-        one cell to the first word of the next across the padding between
-        them. That is the exact join the line check exists to refuse, and
-        the `Enumerator` docstring says so.
+        Both cells of a table row sit on one baseline, and a tag-and-y key
+        called them one line, so a single run joined the last word of one
+        cell to the first of the next across the padding between them. That
+        is the join the `Enumerator` docstring says the check exists for.
         """
         import pytest
         pytest.importorskip("playwright")

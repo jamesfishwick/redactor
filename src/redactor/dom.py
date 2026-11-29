@@ -46,12 +46,6 @@ EXTRACT = r"""() => {
     '[class*=banner i]', '[class*=notice i]',
   ].join(',');
   const out = [];
-  // Identity for the element itself, since a tag name is not one. Two cells
-  // of a table row are both TD and sit on one baseline, so a tag-and-y key
-  // called them the same line and a run joined "boats" to "asleep" across
-  // 239 pixels of cell padding, which is the exact join the line check
-  // exists to refuse.
-  const ids = new Map();
   const HEADING = new Set(['H1','H2','H3','H4','H5','H6']);
   let section = 0;
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -90,7 +84,6 @@ EXTRACT = r"""() => {
       offArticle = !new RegExp(`(^|${edge})${lit}(${edge}|$)`, 'iu').test(read);
     }
     const furniture = !!parent.closest(CHROME);
-    if (!ids.has(parent)) ids.set(parent, ids.size);
     const re = /\S+/g;
     let match;
     while ((match = re.exec(node.nodeValue))) {
@@ -103,8 +96,7 @@ EXTRACT = r"""() => {
         t: match[0],
         x: Math.round(box.x + scrollX), y: Math.round(box.y + scrollY),
         w: Math.round(box.width), h: Math.round(box.height),
-        chrome: furniture, off: offArticle, tag: parent.tagName,
-        el: ids.get(parent), sec: section,
+        chrome: furniture, off: offArticle, sec: section,
       });
     }
   }
@@ -226,6 +218,55 @@ def _body_words(raw):
                     f"words, so page furniture was filtered by selectors alone")
 
 
+# How far two words may sit apart and still be one line, as a multiple of
+# their own height, so the test scales with the type rather than assuming a
+# size. Measured over four pages: an ordinary word space runs 3 to 14 pixels
+# against a median height of 16 to 18, and the gap between two cells of a
+# table row was 279.
+LINE_GAP = 1.0
+
+
+def _page_lines(boxes, gap_ratio: float = LINE_GAP) -> list[str]:
+    """Group words into the stretches of ink a reader sees as one line.
+
+    Contiguity is the project's whole claim to inheriting the source's
+    grammar, so what counts as one line decides which poems exist. Two
+    earlier answers asked the DOM instead of the page. Keying on the tag
+    name called both cells of a table row one line, because both are TD on
+    one baseline, and a run joined `boats` to `asleep` across 279 pixels.
+    Keying on the element fixed that and kept the opposite error: an anchor
+    or an emphasis inside a paragraph is its own element, so two words a
+    reader sees four pixels apart were two runs.
+
+    Measured over four pages, the pairs the element rule split had the same
+    gaps as the pairs it joined, 0 to 5 pixels against 3 to 14, because they
+    are all ordinary word spaces and the split was a tag boundary. So the
+    question is asked of the ink: do these two boxes share a row, and is
+    what lies between them a space rather than a column.
+
+    Takes boxes rather than words so it can be checked without a browser.
+    """
+    ids: list[str] = []
+    n = 0
+    prev = None
+    for x, y, w, h in boxes:
+        if prev is not None:
+            px, py, pw, ph = prev
+            tall = max(h, ph) or 1
+            # Overlapping vertically is what puts them on one row. A wrapped
+            # line starts below this one and fails it.
+            row = y < py + ph and y + h > py
+            gap = x - (px + pw)
+            # Boxes overlap by a pixel or two often enough to matter, so a
+            # small negative gap is still a space. A large one means the
+            # next word starts back before this one, which is a new column.
+            if not (row and -tall / 2 <= gap <= tall * gap_ratio):
+                n += 1
+        ids.append(f"r{n}")
+        prev = (x, y, w, h)
+    return ids
+
+
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
          timeout: int = 45000, settle: int = 2500, section: str = "",
          body_only: bool = True, log=None, rng=None) -> Read | None:
@@ -293,24 +334,20 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
         browser.close()
 
     words, sections = [], []
-    for w in kept:
-        # The same gate the OCR path applies when it builds words. Only that
-        # path had it, so punctuation and bare numerals reached the pool
-        # through the browser and nowhere else: 28 of 186 words on one
-        # Wikipedia read, 97 of 362 on a gallery index.
-        if not normalize_ok(w["t"]):
-            continue
+    # The same gate the OCR path applies when it builds words. Only that path
+    # had it, so punctuation and bare numerals reached the pool through the
+    # browser and nowhere else: 28 of 186 words on one Wikipedia read, 97 of
+    # 362 on a gallery index.
+    kept = [w for w in kept if normalize_ok(w["t"])]
+    lines = _page_lines([(w["x"], w["y"], w["w"], w["h"]) for w in kept])
+    for w, line in zip(kept, lines, strict=True):
         words.append(Word(
             text=w["t"],
             # Boxes are reported against the page, the capture starts at the
             # clip, so positions move with it.
             left=w["x"] - clip["x"], top=w["y"] - clip["y"],
             width=w["w"], height=w["h"],
-            # Words share a line when they share a parent element and a
-            # baseline, which is what a visual run has to respect. The
-            # element, not its tag name: two cells of one table row are both
-            # TD on one baseline, and keying on the name joined them.
-            line=f"{w.get('el', w['tag'])}-{w['y']}",
+            line=line,
         ))
         sections.append(w.get("sec", 0))
     return Read(words, str(png), title, sections) if words else None
