@@ -128,7 +128,7 @@ The fluid is never darker than the paper. Fluid sits on top of a page and catche
 
 The whiteout is not fully opaque, so what ghosts through is bounded two ways: what sits under a mark is blurred before the fluid goes on, and the fluid never thins past `GHOST_FLOOR`. That blur is masked to the strokes, so a kept word and anything that is not type come through untouched. What shows is a word's shape and none of its letters.
 
-Coverage takes in every line whatever the poem keeps. Narrowing it to the lines the poem survives on is the cheap way to avoid rendering a lot of empty page, and it stops being an erasure: measured on an essay page, a one-line poem covered that way handed 255 of the page's 292 words back to OCR.
+Coverage takes in every line whatever the poem keeps. Narrowing it to the lines the poem survives on is the cheap way to avoid rendering a lot of empty page, and it stops being an erasure: measured on an essay page, a one-line poem covered that way left 255 of the page's 292 words readable.
 
 So the framing is decided separately, and it is the part that keeps the result a page. A poem drawn from a long article survives in a handful of lines. Cropped to those lines it is a strip two glyphs tall with nothing around it, and stretched from the first surviving line to the last it is mostly covering with nothing underneath, which is what one ballad gave when its two halves landed 2,000 pixels apart. The render keeps `CONTEXT_LINES` either side of every line the poem survives on, grows those runs outward until the image holds `PAGE_LINES` of type, and stacks them where the poem was spread too far for them to meet. A page with fewer lines than the floor is shown whole. A one-line poem still comes out a page.
 
@@ -136,15 +136,13 @@ Both styles take `--seed`, and the same seed renders the same page. That holds w
 
 ## Reading a page
 
-Three readers, asked in order, and the order is the point.
+Two readers, asked in order, and the order is the point.
 
 The browser's own DOM goes first. It knows each word exactly and knows whether that word sits in a nav, a footer or a cookie bar, which is what lets the furniture be dropped before a poem is built out of it. A thin answer falls through to the next reader.
 
 Steel comes second. It is a Sprites connector, so the gateway authenticates by Fly request signature and no key is read or stored, and it fetches from its own machines: one album page that answered this browser with nothing at all gave Steel 1,160 words. The markup still goes back through the browser, because an erasure needs a box per word and HTML carries none. Set `REDACTOR_STEEL_CONNECTION` to pin a connector id. With none set it is discovered from the gateway, and with none attached the stage says so and is skipped. Steel follows its own redirects, so more words can mean a different document published against the url you asked for, and a read whose title differs from the local one is refused on that basis. Where the browser returned nothing at all there is no local title to compare, so that read is still accepted on word count: the case the album page above describes is the case the guard does not cover, and closing it needs the final url from the scrape. Tracked in [#47](https://github.com/jamesfishwick/redactor/issues/47).
 
-OCR is last, for the page that is an image of text. It reads the screenshot, so unlike the other two it has no idea what is furniture, and everything it returns is judged against the consent-wall wording for that reason.
-
-A page that answers with a bot challenge is refused, and nothing after it runs. The DOM's refusal is checked before either fallback starts, so Steel is never handed the url and OCR never screenshots the page. A challenge Steel collects is a different fact, and costs Steel's read instead. Steel fetches from its own machines, so the site refusing Steel says nothing about the page this browser rendered, and OCR reads what this browser rendered. Dropping the page there lost an image-of-text page that had rendered here perfectly well and only rendered thin. Measured on a Cloudflare interstitial, Steel's residential proxy returned the same interstitial, so there was nothing to gain either way, and a site declining automated access is still declining it. The distinction the whole arrangement rests on is between a page the browser _could not_ read, which is what the fallbacks exist for, and a page it read and refused, which they must not undo.
+A page that answers with a bot challenge is refused, and nothing after it runs. The DOM's refusal is checked before Steel starts, so Steel is never handed the url. A challenge Steel collects is a different fact, and costs Steel's read instead. Steel fetches from its own machines, so a site refusing Steel says nothing about the page this browser rendered. Measured on a Cloudflare interstitial, Steel's residential proxy returned the same interstitial, so there was nothing to gain either way, and a site declining automated access is still declining it. The distinction the whole arrangement rests on is between a page the browser _could not_ read, which is what the fallback exists for, and a page it read and refused, which it must not undo.
 
 ## Publishing
 
@@ -156,7 +154,7 @@ It commits to `main`, three commits a run: the render, the poem, and the gallery
 
 ## Requirements
 
-Python 3.11, plus `tesseract` and ImageMagick's `magick` for the rendered output, and a Chrome or Chromium binary for the screenshot. `--no-image` needs none of those.
+Python 3.11, plus ImageMagick's `magick` for the rendered output. Both readers go through Playwright's Chromium, so `pip install 'redactor[browser]'` and `playwright install chromium` are what make an image possible at all. `--no-image` needs none of that and reads the page's text over HTTP.
 
 `just warm` once before the tests. Scansion goes through `prosodic`, which asks nltk for the `punkt` corpus the first time it parses a line, and nltk fetches it over the network. The suite runs with no network at all, so a corpus arriving mid-run fails instead of downloading.
 

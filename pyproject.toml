@@ -10,11 +10,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The DOM reader is the primary one and this is what it runs on. It is an
-# extra rather than a dependency because the wheel is useless without
-# `playwright install chromium`, which is a separate download the installer
-# has to choose. Undeclared, it was present only where someone had installed
-# it by hand, and its absence is quiet: the import sits behind a try.
+# Both readers run on this, so without it nothing reaches a render and only
+# `--no-image` still answers. It stays an extra rather than a dependency
+# because the wheel is useless without `playwright install chromium`, a
+# separate download the installer has to choose. Undeclared, it was present
+# only where someone had installed it by hand, and its absence is quiet:
+# the import sits behind a try, and `read` returns None.
 browser = ["playwright>=1.40"]
 # Optimality Theory scansion, which is the only thing here that can tell a
 # line of content monosyllables from iambic pentameter. An extra because it
