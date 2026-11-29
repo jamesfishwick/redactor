@@ -473,6 +473,42 @@ class TestThePageLineIdentity:
             "no baseline carried two line ids, so the fixture never put the "
             "<em> beside the paragraph text and this proves nothing")
 
+    def test_two_cells_of_one_row_are_two_lines(self, tmp_path):
+        """A tag name is not an element identity.
+
+        Both cells of a table row are TD on one baseline, so a tag-and-y key
+        called them the same line and a single run joined the last word of
+        one cell to the first word of the next across the padding between
+        them. That is the exact join the line check exists to refuse, and
+        the `Enumerator` docstring says so.
+        """
+        import pytest
+        pytest.importorskip("playwright")
+
+        from redactor import dom
+
+        html = ("<!doctype html><html><body><article><table><tr>"
+                "<td style='width:420px'>the quiet harbour kept its little "
+                "boats</td>"
+                "<td style='width:420px'>asleep beneath a wide and silver "
+                "moon</td>"
+                "</tr></table></article></body></html>")
+        page = tmp_path / "t.html"
+        page.write_text(html)
+        got = dom.read(f"file://{page}", tmp_path / "t.png", body_only=False)
+        assert got is not None, "the fixture page did not read at all"
+        ws = got.words
+        at = {x.text: x for x in ws}
+        for want in ("boats", "asleep"):
+            assert want in at, f"{want!r} did not survive the read: {ws}"
+        boats, asleep = at["boats"], at["asleep"]
+        # Without these the assertion below could hold for the wrong reason:
+        # a fixture that wrapped would put them on two baselines anyway.
+        assert boats.top == asleep.top, "the cells did not share a baseline"
+        assert asleep.left - (boats.left + boats.width) > 100, (
+            "the cells are not far enough apart to be a visible break")
+        assert boats.line != asleep.line
+
 
 class TestASeedReachesEveryDraw:
     """`--seed` has to reach the section and the candidates, not just the brush.

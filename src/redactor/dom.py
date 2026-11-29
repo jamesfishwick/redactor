@@ -46,6 +46,12 @@ EXTRACT = r"""() => {
     '[class*=banner i]', '[class*=notice i]',
   ].join(',');
   const out = [];
+  // Identity for the element itself, since a tag name is not one. Two cells
+  // of a table row are both TD and sit on one baseline, so a tag-and-y key
+  // called them the same line and a run joined "boats" to "asleep" across
+  // 239 pixels of cell padding, which is the exact join the line check
+  // exists to refuse.
+  const ids = new Map();
   const HEADING = new Set(['H1','H2','H3','H4','H5','H6']);
   let section = 0;
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -72,6 +78,7 @@ EXTRACT = r"""() => {
     const nodeText = node.nodeValue.replace(/\s+/g, ' ').trim();
     const offArticle = read ? !read.includes(nodeText) : false;
     const furniture = !!parent.closest(CHROME);
+    if (!ids.has(parent)) ids.set(parent, ids.size);
     const re = /\S+/g;
     let match;
     while ((match = re.exec(node.nodeValue))) {
@@ -84,7 +91,8 @@ EXTRACT = r"""() => {
         t: match[0],
         x: Math.round(box.x + scrollX), y: Math.round(box.y + scrollY),
         w: Math.round(box.width), h: Math.round(box.height),
-        chrome: furniture, off: offArticle, tag: parent.tagName, sec: section,
+        chrome: furniture, off: offArticle, tag: parent.tagName,
+        el: ids.get(parent), sec: section,
       });
     }
   }
@@ -287,8 +295,10 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             left=w["x"] - clip["x"], top=w["y"] - clip["y"],
             width=w["w"], height=w["h"],
             # Words share a line when they share a parent element and a
-            # baseline, which is what a visual run has to respect.
-            line=f"{w['tag']}-{w['y']}",
+            # baseline, which is what a visual run has to respect. The
+            # element, not its tag name: two cells of one table row are both
+            # TD on one baseline, and keying on the name joined them.
+            line=f"{w.get('el', w['tag'])}-{w['y']}",
         ))
         sections.append(w.get("sec", 0))
     return Read(words, str(png), title, sections) if words else None
