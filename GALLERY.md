@@ -7,6 +7,17 @@ The agent writes this file. It was pruned once by hand, after the reader
 learned to skip page furniture: several early entries had erased a cookie
 banner or a nav bar rather than an article.
 
+## 2026-11-29-033734
+
+```
+Ask Me Another Terms of Service (last
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-033734/erasure.png)
+
+pentameter, from <https://archive.org/details/askmeanotherques0000unse_b2z0/page/n6/mode/1up>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-033734)
+
+---
 ## 2026-11-29-033234
 
 ```
