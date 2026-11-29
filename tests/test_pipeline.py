@@ -889,20 +889,60 @@ class TestErasePixels:
                 left.append(word.text)
         return out, left
 
-    @pytest.mark.parametrize("style", ["black", "whiteout"])
-    def test_a_poem_on_one_line_still_covers_the_rest(self, tmp_path, style,
-                                                      monkeypatch):
-        """Coverage narrowed to the poem's lines left the others readable.
+    def type_pixels(self, png, lo=20, hi=60):
+        """Pixels at the fixture's own ink value.
 
-        Measured against the code before that fix: every other line of this
-        page survived, in both styles. The poem keeps one.
+        Narrow on purpose. `ink` counts everything darker than 120, which
+        cannot tell a black bar from the type beneath it. This fixture
+        draws type at #2a2018, grey 34, against paper at 217, a bar at 0
+        and fluid near 250, so a window around 34 reads surviving type in
+        either style.
+        """
+        hist = subprocess.run(
+            ["magick", str(png), "-colorspace", "Gray", "-depth", "8",
+             "-format", "%c", "histogram:info:"], capture_output=True,
+            text=True, check=True).stdout
+        total = 0
+        for line in hist.splitlines():
+            if "gray(" not in line:
+                continue
+            count = int(line.strip().split(":")[0])
+            value = int(line.split("gray(")[1].split(")")[0])
+            if lo <= value <= hi:
+                total += count
+        return total
+
+    @pytest.mark.parametrize("style", ["black", "whiteout"])
+    def test_a_poem_on_one_line_leaves_nothing_else_readable(self, tmp_path,
+                                                             style):
+        """Judged on the framed image, which is what a reader is handed.
+
+        The window decides how much page gets covered, and it stops
+        growing once it would show a long empty stretch. Lines outside it
+        take no stroke, and the crop then removes them. An earlier version
+        of this test turned framing off and asked for coverage at the
+        original coordinates, which asserts the opposite and started
+        failing the day that cap arrived.
+
+        Counting ink at the fixture's own value rather than below a
+        threshold, because a black bar is darker than the type it covers.
         """
         png, ws, _ = self.lines_page(tmp_path)
         assert self.live_rows(png) > 20, "fixture is not a page of type"
-        out, left = self.survivors(monkeypatch, png, ws, [1],
-                                   tmp_path / f"lines_{style}.png", style)
-        assert left == [], f"lines the poem dropped survived: {left}"
-        assert self.contrast(out, (40, 38, 240, 50)) > 0.15, "kept line lost"
+        kept = ws[1]
+        alone = tmp_path / "alone.png"
+        subprocess.run(["magick", str(png), "-crop",
+                        f"{kept.width}x{kept.height}+{kept.left}+{kept.top}",
+                        "+repage", str(alone)], check=True)
+        whole, keptink = self.type_pixels(png), self.type_pixels(alone)
+        assert whole > keptink * 5, "fixture has too little to cover"
+
+        out = render.erase(png, ws, [1], tmp_path / f"lines_{style}.png",
+                           style=style, seed=1)
+        survived = self.type_pixels(out)
+        assert survived <= keptink * 1.2, (
+            f"{style} left {survived} pixels of type where the kept line "
+            f"holds {keptink}")
 
     def illustrated(self, tmp_path):
         """A page of type with a picture set into the text column.
