@@ -3,8 +3,10 @@
 
 default: check
 
-# Everything, in the order that fails cheapest first.
-check: lint lock test
+# Everything, in the order that fails cheapest first. `warm` is in here and
+# not only in CI: with it outside, a clean clone passed CI and failed its own
+# gate, while both files claimed the shared recipe made those the same thing.
+check: lint lock warm test
 
 # Fast enough to sit in a pre-commit hook.
 lint:
@@ -16,13 +18,11 @@ lint-fix:
 test:
     uv run pytest -q
 
-# `prosodic` asks nltk for `punkt` the first time a line is scanned, and nltk
-# fetches it over the network. Four tests reach that path, so on a cold cache
-# the suite downloads a corpus mid-run: the hermetic guard in
-# tests/conftest.py refuses that, which is how it was found. Fetched here
-# instead, once, before anything runs.
+# The corpus the four scansion tests need, fetched before the suite
+# rather than during it. The script says why, and is a no-op on a warm
+# machine so the gate still runs with no network.
 warm:
-    uv run python -c "import nltk; [nltk.download(c, quiet=True) for c in ('punkt', 'punkt_tab')]"
+    uv run scripts/warm.py
 
 # The lockfile drifted behind pyproject once and nothing noticed until a
 # dependency was missing on a machine that installed from it.

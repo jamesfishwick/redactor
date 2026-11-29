@@ -152,16 +152,17 @@ CHALLENGE = (
     "verifying you are human",
     "verify you are human",
     "verify that you are human",
-    "verify you are a human",
-    "you are a human",
     "just a moment",
     "access denied",
     "request blocked",
     "unusual traffic",
     "you have been blocked",
     "are you a robot",
-    "not a robot",
-    "press and hold",
+    # Both carry their surrounding instruction, because the short forms are
+    # ordinary English: "a person is not a robot" and "the press and hold
+    # gesture" were both refused, and a refusal now stops all three readers.
+    "i'm not a robot",
+    "press and hold to confirm",
     "incapsula incident",
     "pardon our interruption",
 )
@@ -273,8 +274,10 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             # opposite things to a caller holding a second reader: an
             # unreadable page is what OCR is for, and a refused one is what
             # it must not undo.
-            refused = bool(kept) and is_challenge([w["t"] for w in kept],
-                                                  consent=rescued)
+            # No guard on `kept` being empty: `is_challenge` joins to the
+            # empty string and matches nothing, so a page with no words
+            # comes back unrefused, which is what the fallbacks need.
+            refused = is_challenge([w["t"] for w in kept], consent=rescued)
             if verdict is not None:
                 verdict.refused = refused
             if refused or not kept:
@@ -718,14 +721,19 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             by_steel = Verdict()
             again = read(url, png=spare, width=width, section=section,
                          log=log, html=markup, verdict=by_steel)
-            if again is None and log:
-                # Worth telling apart, because they say different things
-                # about the page: markup that will not parse is Steel's
-                # problem, and a challenge is the site declining Steel's
-                # machines in particular.
-                log("steel was given the wrong page too, so its read is "
-                    "dropped" if by_steel.refused
-                    else "steel's markup would not read")
+            if again is None:
+                # The branch is chosen on the read, and only the message is
+                # chosen on the log. Testing `log` here as well sent a
+                # caller that passes none into the `elif` below, where
+                # `again.words` dereferenced None.
+                if log:
+                    # Worth telling apart, because they say different things
+                    # about the page: markup that will not parse is Steel's
+                    # problem, and a challenge is the site declining Steel's
+                    # machines in particular.
+                    log("steel was given the wrong page too, so its read is "
+                        "dropped" if by_steel.refused
+                        else "steel's markup would not read")
             elif len(again.words) <= len(words or []):
                 if log:
                     log(f"steel gave {len(again.words)} words against the "

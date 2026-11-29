@@ -73,8 +73,8 @@ jobs:
 
       # Before the suite, not during it. The tests run with no network, so a
       # corpus fetched mid-run fails rather than downloading.
-      - name: Warm the corpus
-        run: just warm
-
+      # No warm step of its own: `just check` depends on `just warm`, which
+      # is what keeps this job and a local run meaning the same thing. The
+      # cache above is what keeps it from fetching on every run.
       - name: Check
         run: just check

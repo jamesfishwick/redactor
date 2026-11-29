@@ -1196,28 +1196,26 @@ CHALLENGE_SAMPLES = {
     "verifying you are human": "Verifying you are human This may take a few seconds",
     "verify you are human": "Please verify you are human to continue",
     "verify that you are human": "We need to verify that you are human",
-    "verify you are a human": "Please verify you are a human before proceeding",
-    "you are a human": "Press and hold to confirm you are a human and not a bot",
     "just a moment": "Just a moment while we check your connection",
     "access denied": "Access Denied You do not have permission to view this page",
     "request blocked": "Request blocked by the network security policy",
     "unusual traffic": "Our systems have detected unusual traffic from your network",
     "you have been blocked": "Sorry you have been blocked from this website",
     "are you a robot": "Are you a robot Confirm below to continue reading",
-    "not a robot": "Before you continue tick the box I am not a robot",
-    "press and hold": "Press and Hold to confirm you are not a bot",
+    "i'm not a robot": "Before you continue tick the box I'm not a robot",
+    "press and hold to confirm": "Press and Hold to confirm before continuing",
     "incapsula incident": "Request unsuccessful Incapsula incident ID 1234-5678",
     "pardon our interruption": "Pardon Our Interruption as you were browsing",
 }
 
 CONSENT_SAMPLES = {
     "partners store":
-        "We and our 42 partners store and/or access information on a device",
+        "We and our 1,438 partners store and use personal data on your device",
     "manage options": "Manage options and continue to the site",
     "legitimate interest": "Some partners process data under legitimate interest",
     "accept all cookies": "Accept all cookies to continue reading this article",
     "access information on a device":
-        "We and our partners store and/or access information on a device",
+        "Some vendors access information on a device to build a profile",
     "non-essential cookies": "Reject non-essential cookies and continue",
 }
 
@@ -1242,6 +1240,18 @@ class TestEveryPhraseCarriesAPage:
     def test_no_consent_phrase_is_added_without_a_page(self):
         assert set(dom.CONSENT) == set(CONSENT_SAMPLES)
 
+    @pytest.mark.parametrize("phrase,page", sorted(CHALLENGE_SAMPLES.items())
+                             + sorted(CONSENT_SAMPLES.items()))
+    def test_a_page_demonstrates_only_its_own_phrase(self, phrase, page):
+        # Otherwise the pairing proves the dict has a key rather than that
+        # the key does any work: four samples carried a second phrase from
+        # the same list, so deleting either left the parametrised case
+        # passing on the other one.
+        others = [p for p in (*dom.CHALLENGE, *dom.CONSENT) if p != phrase]
+        text = " ".join(page.split()).lower()
+        assert phrase in text
+        assert [p for p in others if p in text] == []
+
 
 class TestWhatTheNarrowWindowCosts:
     """The false positives these lists do have, recorded rather than found.
@@ -1261,6 +1271,13 @@ class TestWhatTheNarrowWindowCosts:
         "She pressed and held the shutter open in the failing light",
         "I thought I would sail about a little and see the watery world",
         "The whole essay turns on whether you are human in any sense",
+        # Each of these was refused by an entry added to catch a real
+        # interstitial. "a human being" is not a corner of English, and the
+        # cost is total: a refusal stops all three readers.
+        "Nobody doubts you are a human being with a history and a body",
+        "What the chapter argues is that you are a human animal first",
+        "The point I want to make is that a person is not a robot",
+        "The press and hold gesture was new to the iPhone that year",
     ])
     def test_prose_the_lists_leave_alone(self, opening):
         assert not dom.is_challenge(opening.split())
@@ -1281,3 +1298,54 @@ class TestTheRescueLogCountsBothThings:
         assert len(got.words) < len(raw), "a section has to have been drawn"
         assert any(f"every one of {len(raw)} words" in m for m in said)
         assert any(f"the {len(got.words)} kept here" in m for m in said)
+
+
+class TestTheReaderRunsWithoutALog:
+    """`log` is diagnostics. No branch may depend on being handed one.
+
+    Measured before this: with no log, the Steel branch fell past its own
+    guard into the comparison below and dereferenced the read it had just
+    found to be None. Both fixtures covering that branch hardcode a log, so
+    the suite read as covering it and exercised only its logging half.
+    """
+
+    def _run(self, monkeypatch, tmp_path, steel_read, **kw):
+        from redactor import source
+
+        def fake_read(url, png, **called):
+            if called.get("html") is not None:
+                return steel_read(png)
+            return dom.Read(words(50, "d"), str(png), "DOM title", [])
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        monkeypatch.setattr(dom, "via_steel", lambda url, log=None: "<html>x")
+        monkeypatch.setattr(source, "screenshot",
+                            lambda url, png, **k: tmp_path / "ocr.png")
+        monkeypatch.setattr(source, "page_html", lambda url: None)
+        monkeypatch.setattr(source, "from_image",
+                            lambda png, **k: words(300, "o"))
+        # No `log=`, which is the default and what the crash needed.
+        return dom.read_page("u", tmp_path / "p.png", least=120, **kw)
+
+    def test_markup_that_will_not_read_does_not_raise(
+            self, monkeypatch, tmp_path):
+        got = self._run(monkeypatch, tmp_path, lambda png: None)
+        assert got is not None and len(got[0]) == 300
+
+    def test_a_refusal_from_steel_does_not_raise_either(
+            self, monkeypatch, tmp_path):
+        def steel(png):
+            return None
+
+        got = self._run(monkeypatch, tmp_path, steel)
+        assert got is not None and len(got[0]) == 300
+
+    def test_a_steel_read_that_wins_does_not_raise(
+            self, monkeypatch, tmp_path):
+        # The other side of the same guard, so "always fall through" cannot
+        # pass for a fix.
+        def steel(png):
+            return dom.Read(words(400, "s"), str(png), "DOM title", [])
+
+        got = self._run(monkeypatch, tmp_path, steel)
+        assert got is not None and len(got[0]) == 400
