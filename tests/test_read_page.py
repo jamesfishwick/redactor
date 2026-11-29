@@ -1634,3 +1634,59 @@ class TestReadTellsAWallFromAChallenge:
         got, verdict, _ = self._read(monkeypatch, tmp_path, BODY)
         assert got is not None
         assert verdict.refused is False and verdict.walled is False
+
+
+class TestTheWallVerdictDoesNotDependOnTheDraw:
+    """A wall stands in front of a document, so judge the document.
+
+    `_choose` draws one section of a long page at random. Judged on the
+    draw, a five-section article whose last section opens with a subscribe
+    appeal was dropped on 5 seeds in 40 and kept on the other 35, and the
+    reader after it then published the whole page, appeal included.
+    """
+
+    def _page(self, per_section=160):
+        body = "the court weighed the argument at length and then moved on"
+        parts = [body] * 4 + ["subscribe to continue reading " + body]
+        raw = []
+        for sec, text in enumerate(parts):
+            words_ = text.split()
+            for i in range(per_section):
+                raw.append({"t": words_[i % len(words_)], "x": 10,
+                            "y": 20 * len(raw), "w": 40, "h": 12,
+                            "chrome": False, "tag": "P", "sec": sec})
+        return raw
+
+    def _draws(self, raw, seeds=range(12)):
+        """What `_choose` actually hands back, once per seed."""
+        import random
+        out = []
+        for seed in seeds:
+            kept, _, _ = dom._choose(raw, True, "", random.Random(seed))
+            out.append(tuple(w["sec"] for w in kept[:1]))
+        return out
+
+    def test_the_fixture_really_is_drawn_from(self):
+        # Without this the sweep below proves nothing: a page too short to
+        # draw from hands back every word every time, and the verdict is
+        # trivially stable. The first vacuous version of this test passed
+        # for exactly that reason.
+        raw = self._page()
+        assert len(set(self._draws(raw))) > 1, \
+            "every seed drew the same section, so there is no draw to vary"
+
+    def test_every_draw_gives_the_same_verdict(self, monkeypatch, tmp_path):
+        import random
+
+        probe = TestReadReportsItsVerdict()
+        raw = self._page()
+        seen = set()
+        for seed in range(12):
+            monkeypatch.setattr(dom, "rng_for_test", random.Random(seed),
+                                raising=False)
+            _, verdict, _ = probe._read(monkeypatch, tmp_path, raw)
+            seen.add(verdict.walled)
+        assert seen == {False}, f"the verdict moved with the draw: {seen}"
+
+    def test_a_page_that_opens_on_the_appeal_is_still_a_wall(self):
+        assert dom.is_wall(APPEAL + ["word"] * 200)

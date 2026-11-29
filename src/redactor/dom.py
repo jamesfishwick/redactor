@@ -342,9 +342,14 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             # No guard on `kept` being empty: `is_challenge` joins to the
             # empty string and matches nothing, so a page with no words
             # comes back unrefused, which is what the fallbacks need.
-            text = [w["t"] for w in kept]
-            refused = is_challenge(text, consent=rescued)
-            walled = is_wall(text)
+            refused = is_challenge([w["t"] for w in kept], consent=rescued)
+            # Asked of the page, not of the section `_choose` happened to
+            # draw. A wall stands in front of a whole document, so a draw
+            # that lands on the one section carrying a subscribe appeal
+            # should not condemn the article: measured on a five-section
+            # piece of 1,804 words, judging the draw fired on 5 seeds in 40
+            # and dropped a page that is not a wall.
+            walled = is_wall([w["t"] for w in raw])
             if verdict is not None:
                 verdict.refused = refused
                 verdict.walled = walled
