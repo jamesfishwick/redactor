@@ -117,6 +117,25 @@ class Read:
     sections: list     # heading index per word, parallel to `words`
 
 
+@dataclass
+class Verdict:
+    """Why a read ended as it did, for a caller that is about to try again.
+
+    A page the browser refused and a page it could not read both come back
+    as None, and the difference decides whether a second reader may publish.
+    OCR exists for the page the DOM could not read. It must not become a way
+    around the page the DOM refused, which is the same pixels read by a
+    worse tool.
+
+    `rescued` says the words came back unverified, every one of them having
+    matched the furniture filter, so a second reader has to apply the
+    stricter consent test rather than the bare bot-challenge one.
+    """
+
+    rescued: bool = False
+    refused: bool = False
+
+
 MAX_CAPTURE = 30000   # ImageMagick refuses an image taller than 32,000px
 
 # A site that declines automated access still answers with a page, and that
@@ -162,7 +181,7 @@ def is_challenge(words, consent: bool = False) -> bool:
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
          timeout: int = 45000, settle: int = 2500, section: str = "",
          body_only: bool = True, log=None, rng=None,
-         html: str | None = None) -> Read | None:
+         html: str | None = None, verdict: Verdict | None = None) -> Read | None:
     """Screenshot the page and return its words with exact boxes.
 
     The screenshot is full-page so that every box the DOM reports falls inside
@@ -217,6 +236,8 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             raw = page.evaluate(EXTRACT)
             title = page.title()
             kept, rescued = _choose(raw, body_only, section, rng)
+            if verdict is not None:
+                verdict.rescued = rescued
             if rescued and log:
                 log(f"every one of {len(raw)} words matched the furniture "
                     f"filter, so they are kept unverified; this may be a "
@@ -227,8 +248,15 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 # poem came from where it did.
                 head = " ".join(w["t"] for w in kept[:7])
                 log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
-            if not kept or is_challenge([w["t"] for w in kept],
-                                        consent=rescued):
+            # Asked separately from `not kept`, because the two mean
+            # opposite things to a caller holding a second reader: an
+            # unreadable page is what OCR is for, and a refused one is what
+            # it must not undo.
+            refused = bool(kept) and is_challenge([w["t"] for w in kept],
+                                                  consent=rescued)
+            if verdict is not None:
+                verdict.refused = refused
+            if refused or not kept:
                 if log:
                     log("this reads as the wrong page, so it is refused"
                         if kept else "the page gave no usable words")
@@ -480,7 +508,11 @@ def _based(html: str, url: str) -> str:
     # still offsets into the real markup. Searching the stripped copy for the
     # base and the raw one for the head put the tag inside a comment, which
     # left the page with no base at all.
-    bare = _re.sub(r"<!--.*?-->", lambda m: " " * len(m.group()), html,
+    # The second alternative catches a comment with no closing marker, which
+    # a browser treats as running to the end of the document. Without it
+    # nothing was blanked, `<head>` was found inside the comment, and the
+    # base tag went somewhere nothing would ever read it.
+    bare = _re.sub(r"<!--.*?-->|<!--.*", lambda m: " " * len(m.group()), html,
                    flags=_re.DOTALL)
     if _re.search(r"<base\s", bare, _re.IGNORECASE):
         return html
@@ -490,11 +522,15 @@ def _based(html: str, url: str) -> str:
     # After any doctype. Ahead of it the doctype is no longer first, Chromium
     # parses in quirks mode, and every box this module measures comes from a
     # layout the page never had.
-    # A BOM or a leading comment counts as content, so anchoring on whitespace
-    # alone still left the tag ahead of the doctype. Saved pages routinely
-    # carry one.
-    doctype = _re.match(r"(?:\ufeff|\s|<!--.*?-->)*<!DOCTYPE[^>]*>", bare,
-                        _re.IGNORECASE | _re.DOTALL)
+    # A BOM, a leading comment or an XML declaration all count as content, so
+    # anchoring on whitespace alone still left the tag ahead of the doctype.
+    # Saved pages routinely carry a BOM, and anything served as XHTML carries
+    # the declaration. Measured in Chromium: `<?xml version="1.0"?>` with the
+    # base tag inserted ahead of the doctype reports document.compatMode
+    # "BackCompat".
+    doctype = _re.match(
+        r"(?:\ufeff|\s|<!--.*?-->|<\?.*?\?>)*<!DOCTYPE[^>]*>", bare,
+        _re.IGNORECASE | _re.DOTALL)
     if doctype:
         return html[:doctype.end()] + tag + html[doctype.end():]
     return tag + html
@@ -591,7 +627,8 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     # The section is chosen inside the read, not after it. The capture is
     # clipped to whatever was chosen, so asking afterwards would clip to the
     # wrong part of the page and then look for the section in it.
-    got = read(url, png, width=width, section=section, log=log)
+    judged = Verdict()
+    got = read(url, png, width=width, section=section, log=log, verdict=judged)
     if got is not None:
         shot, words = Path(got.png), got.words
         if section and len(words) < least and log:
@@ -604,7 +641,11 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
         # The markup goes back through the browser above, since an erasure
         # needs a box per word and HTML carries none.
         if log:
-            log(f"the DOM gave {0 if words is None else len(words)} words")
+            # A refusal and a thin read both arrive as no words, and saying
+            # "0 words" for both hid which one happened on a page that was
+            # about to be handed to two more readers.
+            log("the DOM refused the page as the wrong page" if judged.refused
+                else f"the DOM gave {0 if words is None else len(words)} words")
         markup = via_steel(url, log=log)
         if markup:
             # A sibling path, because `read` writes its capture over whatever
@@ -643,10 +684,15 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             ocr = source.from_image(shot, pairs=pairs)
             if len(ocr) < least and pairs is not None:
                 ocr = source.from_image(shot)
-            # The DOM path rejects a page that only answered with a bot
-            # challenge. Reading the same page again with a different tool
-            # would erase the challenge, which is what this guards against.
-            if is_challenge([w.text for w in ocr]):
+            # The DOM already judged these pixels, and its verdict has to
+            # reach here or OCR becomes the way around it. Measured without
+            # this: the DOM refused a 198-word consent wall and OCR
+            # published it eleven lines later, which is the incident the
+            # CHALLENGE list exists to prevent, reached by another door.
+            # OCR re-reads what the browser rendered, so a refusal there is
+            # a refusal of exactly this text.
+            if judged.refused or is_challenge([w.text for w in ocr],
+                                              consent=judged.rescued):
                 return None
             if words is None or len(ocr) > len(words):
                 words = ocr

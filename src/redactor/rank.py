@@ -53,7 +53,12 @@ def discover(provider: str = "openrouter") -> str | None:
     # caller and wrong the moment a second provider asked: a run that pinned
     # the GitHub connection would have sent its scrape there.
     override = os.environ.get(f"REDACTOR_{provider.upper()}_CONNECTION")
-    if not override and provider == "openrouter":
+    if not override and provider == "github":
+        # `bin/poll` defaults this to a GitHub connection id and passes it on
+        # as `--connection`, so github is the one provider whose legacy value
+        # is right. Honouring it for openrouter sent ranking traffic to
+        # `/openrouter/<github-id>/`, the misroute this scoping exists to
+        # stop.
         override = os.environ.get("REDACTOR_CONNECTION")
     if override:
         return override

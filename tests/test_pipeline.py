@@ -577,8 +577,9 @@ class TestChallengePages:
 
 
 class TestSectionReachesTheReader:
-    def test_erase_page_passes_the_section_to_the_reader(self, monkeypatch):
-        from redactor import agent, dom
+    def test_erase_page_passes_the_section_to_the_reader(
+            self, monkeypatch, tmp_path):
+        from redactor import agent, dom, source
         seen = {}
 
         def fake_read(url, png, **kw):
@@ -586,12 +587,17 @@ class TestSectionReachesTheReader:
             return
 
         monkeypatch.setattr(dom, "read", fake_read)
-        # A thin read now reaches for Steel, which would take this test to
-        # the live gateway.
+        # Each reader `read_page` falls through to has to be stubbed, or the
+        # stub above only moves where the test goes out to the network.
+        # Measured unstubbed: two Chromium launches and a tesseract run
+        # against example.com, from a test about an argument being passed.
         monkeypatch.setattr(dom, "via_steel", lambda url, log=None: None)
+        monkeypatch.setattr(source, "screenshot",
+                            lambda url, png, **kw: tmp_path / "ocr.png")
+        monkeypatch.setattr(source, "page_html", lambda url: None)
+        monkeypatch.setattr(source, "from_image", lambda png, **kw: [])
         monkeypatch.setattr(agent, "MIN_WORDS", 1)
-        agent.erase_page("https://example.com", out=__import__("pathlib").Path("/tmp"),
-                         section="§ 107")
+        agent.erase_page("https://example.com", out=tmp_path, section="§ 107")
         assert seen.get("section") == "§ 107"
 
 
