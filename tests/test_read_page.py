@@ -438,6 +438,71 @@ class TestGalleryHeaderIsNotDuplicated:
         assert out.count("# Gallery") == 1
 
 
+class TestASeedReachesEveryDraw:
+    """`--seed` has to reach the section and the candidates, not just the brush.
+
+    README documented `--no-llm --seed 7` as deterministic while the section
+    the read picks and the candidates the climb draws both ran off an
+    unseeded `random.Random()`. Three runs of that exact command on a local
+    fixture gave two different poems.
+    """
+
+    def test_read_page_hands_its_rng_to_the_read(self, monkeypatch, tmp_path):
+        seen = {}
+
+        def fake_read(url, png, **kw):
+            seen["rng"] = kw.get("rng")
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        monkeypatch.setattr(source, "screenshot", lambda *a, **k: None)
+        monkeypatch.setattr(source, "page_html", lambda url: None)
+        monkeypatch.setattr(source, "from_image", lambda *a, **k: [])
+        mine = __import__("random").Random(7)
+        dom.read_page("u", tmp_path / "p.png", least=1, rng=mine)
+        assert seen["rng"] is mine, "read_page dropped the rng it was given"
+
+    def test_erase_page_seeds_the_read_and_the_climb_alike(self, monkeypatch,
+                                                           tmp_path):
+        """Both draws, from one generator.
+
+        Seeding one and not the other still gives a run nobody can repeat,
+        so the assertion is that each saw the same object.
+        """
+        from redactor import agent, ladder
+
+        seen = {}
+
+        def fake_read_page(url, png, **kw):
+            seen["read"] = kw.get("rng")
+            return [Word("w", width=4)] * 3, tmp_path / "p.png"
+
+        def fake_climb(words, **kw):
+            seen["climb"] = kw.get("rng")
+
+        monkeypatch.setattr(dom, "read_page", fake_read_page)
+        monkeypatch.setattr(ladder, "climb", fake_climb)
+        mine = __import__("random").Random(7)
+        agent.erase_page("u", out=tmp_path, rng=mine)
+        assert seen["read"] is mine, "the read drew its section unseeded"
+        assert seen["climb"] is mine, "the climb drew its candidates unseeded"
+
+    def test_a_seeded_section_choice_repeats(self):
+        """The draw `read` makes before any of the rest of it.
+
+        Six sections of equal length, so the draw is wide open and a
+        repeated answer means the seed held rather than that one section
+        dominated the weights.
+        """
+        pool = [{"t": f"w{i}", "sec": i // 400} for i in range(2400)]
+
+        def drawn(seed):
+            return dom._a_section(pool, __import__("random").Random(seed))[0]["sec"]
+
+        assert [drawn(3) for _ in range(5)] == [drawn(3) for _ in range(5)]
+        # A pool that always answered the same way would make that vacuous.
+        assert len({drawn(s) for s in range(40)}) > 1
+
+
 class TestDigitsNeverReachThePool:
     """A token holding a digit is not countable, so it is not poem material.
 

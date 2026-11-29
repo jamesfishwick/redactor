@@ -434,7 +434,7 @@ def largest_section(read: Read, floor: int = 150):
 
 
 def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
-              section: str = "", least: int = 120, log=None):
+              section: str = "", least: int = 120, log=None, rng=None):
     """Words for a page, from the DOM where it answers and OCR where it does not.
 
     The DOM is asked first and OCR is the fallback, not the other way round.
@@ -452,6 +452,11 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     enough. Both callers went through here rather than keeping a copy, because
     the copy that lived in the CLI stayed on OCR through every improvement the
     DOM path gained and quietly read a different page from the agent.
+
+    `rng` picks the section, so a caller that wants the same poem twice has
+    to supply one. Without it the read drew its section from an unseeded
+    `random.Random()` and a seeded run still read a different part of the
+    page each time.
     """
     from pathlib import Path
 
@@ -461,7 +466,7 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     # The section is chosen inside the read, not after it. The capture is
     # clipped to whatever was chosen, so asking afterwards would clip to the
     # wrong part of the page and then look for the section in it.
-    got = read(url, png, width=width, section=section, log=log)
+    got = read(url, png, width=width, section=section, log=log, rng=rng)
     if got is not None:
         shot, words = Path(got.png), got.words
         if section and len(words) < least and log:

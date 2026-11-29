@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import random
 import sys
 from pathlib import Path
 
@@ -49,6 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
+    # One generator for every draw the derivation makes, so `--seed` reaches
+    # all of them. It used to reach only the arbitrary pick and the brush
+    # texture, while the section and the candidate draw ran unseeded, and
+    # three runs of the documented deterministic invocation gave two poems.
+    rng = random.Random(args.seed)
     form = FORMS.get(args.form) if args.form != "auto" else None
 
     if args.no_image:
@@ -58,7 +64,7 @@ def main(argv=None) -> int:
         # A low bar, unlike the agent's: this page was asked for by name, so
         # a thin one is the caller's business rather than a reason to refuse.
         got = dom.read_page(args.url, args.out / "page.png", least=20,
-                            log=lambda m: print(m, file=sys.stderr))
+                            log=lambda m: print(m, file=sys.stderr), rng=rng)
         if got is None:
             print("could not read that page, or it answered with a bot "
                   "challenge", file=sys.stderr)
@@ -97,7 +103,7 @@ def main(argv=None) -> int:
             print(f"pos: {len(tri)} trigrams learned from the source", file=sys.stderr)
 
     if args.form == "auto":
-        rung = ladder.climb(words, max_runs=args.runs)
+        rung = ladder.climb(words, max_runs=args.runs, rng=rng)
         if rung is None:
             shape_used = next(
                 (sh for sh in ladder.FALLBACK_SHAPES

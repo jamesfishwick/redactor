@@ -67,6 +67,12 @@ redactor https://example.com --no-llm --seed 7 # deterministic, no API calls
 redactor https://example.com --style black     # bars instead of correction fluid
 ```
 
+`--seed` covers every draw the derivation makes: which section of a long page is read, which candidates are sampled, which one an unranked run picks, and the brushwork. Two things sit outside it. A run is reproducible on the machine that made it, and a poem published from another machine may not come back.
+
+The first is layout. Contiguity is judged on where words actually landed, so the candidate space is a function of the rendered page rather than of its text, and anything that rewraps a line changes which erasures exist. The pipeline pins the viewport width for this reason. A different browser build or a missing font still moves it.
+
+The second is the `meter` extra. With `prosodic` installed the metrical gate consults it, and without it the gate falls open, so the same seed on the same page admits a wider set of candidates on a machine that lacks it.
+
 ## Forms
 
 `--form auto` is the default. It climbs to the hardest form the page will admit and tells you which one that was.
