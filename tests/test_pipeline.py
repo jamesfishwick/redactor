@@ -159,12 +159,22 @@ class TestShapes:
 
 class TestLadder:
     def test_hardest_form_comes_first(self):
+        """Rhymed above metrical, metrical above syllabic, among the forms of
+        more than one line.
+
+        This asserted `pentameter` above `haiku` while the order was pure
+        difficulty. It is not any more, deliberately: a form can be hard to
+        satisfy per syllable and still be one line, and ten syllables over one
+        line is a worse erasure than seventeen over three. The one-line forms
+        are last now and `TestTheLadderPrefersLength` pins that.
+        """
         from redactor.ladder import RUNGS
-        # rhymed forms sit above metrical ones, metrical above syllabic
+        from redactor.prosody import FORMS
         assert RUNGS[0] == "quatrain"
         assert RUNGS.index("couplet") < RUNGS.index("ballad")
+        multi = [n for n in RUNGS if len(FORMS[n]) > 1]
+        assert multi.index("ballad") < multi.index("tanka")
         assert RUNGS.index("ballad") < RUNGS.index("pentameter")
-        assert RUNGS.index("pentameter") < RUNGS.index("haiku")
 
     def test_climb_prefers_a_metrical_form_when_one_fits(self):
         from redactor import ladder
@@ -2343,3 +2353,61 @@ class TestPeakHoldsOneTable:
         assert seen[0] is None, (
             "the integer table was still resident when the weighted build "
             "began, so peak holds both")
+
+
+class TestTheLadderPrefersLength:
+    """A one-line form must not sit above a five-line one.
+
+    Ordering by difficulty alone put the two shortest forms in the set at
+    rungs four and five. One BBC article of 193 words admitted 22 tankas, 991
+    cinquains and 1,884 fibs, and the climb returned an eight-syllable
+    tetrameter, because `climb` takes the first rung that yields and
+    `tetrameter` was three rungs above `tanka`.
+    """
+
+    def test_no_single_line_form_outranks_a_multi_line_one(self):
+        from redactor import ladder
+        from redactor.prosody import FORMS
+
+        for i, short in enumerate(ladder.RUNGS):
+            if len(FORMS[short]) > 1:
+                continue
+            for longer in ladder.RUNGS[i + 1:]:
+                assert len(FORMS[longer]) == 1, (
+                    f"{short!r} is one line and sits above {longer!r}, which "
+                    f"is {len(FORMS[longer])}")
+
+    def test_the_rhymed_forms_still_come_first(self):
+        """Length is weighed against formality, not instead of it. A rhymed
+        form fixes syllables, stress and the last word of a line, and that is
+        what makes its output inherit the page's grammar."""
+        from redactor import ladder
+        from redactor.prosody import SCHEMES
+
+        rhymed = [n for n in ladder.RUNGS if n in SCHEMES]
+        assert rhymed, "no rhymed form in the ladder"
+        assert list(ladder.RUNGS[:len(rhymed)]) == rhymed, ladder.RUNGS
+
+    def test_the_longest_form_outranks_every_shorter_syllabic_one(self):
+        from redactor import ladder
+        from redactor.prosody import FORMS, METERS, SCHEMES
+
+        syllabic = [n for n in ladder.RUNGS
+                    if n not in SCHEMES and n not in METERS]
+        lengths = [sum(FORMS[n]) for n in syllabic]
+        assert lengths == sorted(lengths, reverse=True), list(zip(syllabic, lengths, strict=True))
+
+    def test_order_keeps_the_preference_among_unseen_forms(self):
+        """`order` puts what the gallery has never shown first, and this
+        ordering has to survive inside that group."""
+        from redactor import ladder
+        from redactor.prosody import FORMS
+
+        shown = ["ballad", "pentameter"]
+        got = ladder.order(shown)
+        unseen = [n for n in got if n not in shown]
+        assert got[:len(unseen)] == tuple(unseen), got
+        # tanka is the longest thing a thin page can reach once the rhymed
+        # pair fails, so it must precede both one-line forms here.
+        assert unseen.index("tanka") < unseen.index("tetrameter")
+        assert len(FORMS["tanka"]) > len(FORMS["tetrameter"])

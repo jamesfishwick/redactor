@@ -27,11 +27,53 @@ from . import weigh
 from .candidates import Space
 from .prosody import FORMS, METERS, SCHEMES, normalize, rhyme_classes, scans, violations
 
-# hardest first
-RUNGS: tuple[str, ...] = (
-    "quatrain", "couplet", "ballad", "pentameter", "tetrameter",
-    "fib", "cinquain", "tanka", "lune", "haiku",
-)
+
+def _formality(name: str) -> int:
+    """How much the form constrains, as `describe` already names it.
+
+    A rhymed form fixes syllables, stress and the last word of a line. A
+    metrical one fixes syllables and stress. A syllabic one fixes the count
+    alone. Each step is a harder thing for a page to satisfy and inherits more
+    of the source's grammar when it does.
+    """
+    if name in SCHEMES:
+        return 3
+    if name in METERS:
+        return 2
+    return 1
+
+
+def _preference(name: str) -> tuple[int, int, int]:
+    """What to try first: more than one line, then formality times length.
+
+    Ordering by difficulty alone put the two shortest forms in the set at
+    rungs four and five, because a form can be hard to satisfy per syllable
+    and still be one line. `tetrameter` is eight syllables over one line and
+    sat above `tanka` at thirty-one over five, so a page that could not manage
+    a rhymed quatrain fell straight into a one-line poem and the longer forms
+    below were never tried. One BBC article of 193 words admitted 22 tankas,
+    991 cinquains and 1,884 fibs, and returned an eight-syllable tetrameter.
+
+    A single line comes last whatever it scores. Formality times length alone
+    still ranked `pentameter`, ten syllables over one line, above `haiku` at
+    seventeen over three, because the metre multiplier outweighed the extra
+    syllables. An erasure is a page made to say something across a span of
+    itself, and one line is the shortest span there is, so it is the last
+    resort rather than a middle option.
+
+    Among the rest the product keeps the rhymed forms first, where difficulty
+    alone had them, and lifts `tanka` from rung eight to rung four.
+    """
+    syllables = sum(FORMS[name])
+    return (1 if len(FORMS[name]) > 1 else 0,
+            _formality(name) * syllables, syllables)
+
+
+# Most formal and longest first, with the one-line forms last, derived rather
+# than hand-sorted so the reason stays beside the order. Currently: quatrain,
+# couplet, ballad, tanka, cinquain, fib, haiku, lune, pentameter, tetrameter.
+RUNGS: tuple[str, ...] = tuple(
+    sorted(FORMS, key=lambda n: (tuple(-x for x in _preference(n)), n)))
 
 FALLBACK_SHAPES: tuple[str, ...] = ("snowball", "abecedarian", "univocalic:a")
 
