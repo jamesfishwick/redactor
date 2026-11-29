@@ -7,6 +7,22 @@ The agent writes this file. It was pruned once by hand, after the reader
 learned to skip page furniture: several early entries had erased a cookie
 banner or a nav bar rather than an article.
 
+## 2026-11-29-203448
+
+```
+for
+the
+first few
+times of use.
+the chamber and the
+base "marry" nice and tight without
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-203448/erasure.png)
+
+fib, from <https://www.instructables.com/Melting-Metals-in-the-Microwave>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-203448)
+
+---
 ## 2026-11-29-203037
 
 ```
