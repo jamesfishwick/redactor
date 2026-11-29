@@ -14,9 +14,18 @@ import pronouncing
 
 _WORD = re.compile(r"[^a-zA-Z']")
 
+# Typographic apostrophes, folded to the one CMU spells its entries with.
+# Stripping them instead made a contraction a word nobody has heard of:
+# `he's` is in CMU and `he{RSQUO}s` normalised to `hes`, which is not, so the
+# stress gate refused the line and the syllable count fell through to the
+# vowel-group estimate. `they're` is one syllable there and `they{RSQUO}re`
+# estimated two, which is a miscounted line rather than a slow one.
+_APOSTROPHE = str.maketrans({"\u2019": "'", "\u02bc": "'", "\uff07": "'",
+                             "\u2018": "'", "\u00b4": "'"})
+
 
 def normalize(word: str) -> str:
-    return _WORD.sub("", word).lower()
+    return _WORD.sub("", word.translate(_APOSTROPHE)).lower()
 
 
 # Initialisms an ordinary word is spelled the same as. CMU reads most

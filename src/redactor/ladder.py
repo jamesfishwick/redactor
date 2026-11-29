@@ -198,12 +198,18 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
           rng, cap=None, max_viols=1, oversample: int = OVERSAMPLE):
     """Sample a space and keep the poems the table cannot vet.
 
-    Stress is enforced while the table is built, so every draw already scans
-    and none are thrown away. What the table cannot see is whether a line
-    offers any evidence that it scans: a line of ten monosyllables matches any
-    pattern. Nor can it see that two rhymed lines closed on the same word.
-    Both are properties of the finished poem, so they filter the sample, which
-    is small and costs nothing to walk again.
+    The table enforces the stress pattern as it builds, so no draw is
+    wrong about stress. `scans` asks more than the pattern and does throw
+    draws away, which is the opposite of what this said for a while. It
+    wants evidence that the line scans at all, since ten monosyllables
+    match anything, and it refuses a line holding a word CMU cannot
+    pronounce. The second is most of the loss. A rhymed form feels it
+    worst, because it has the fewest candidates to lose.
+
+    What the table also cannot see is that two rhymed lines closed on the
+    same word. Like the evidence gate, that is a property of the finished
+    poem, so it filters the sample, which is small and costs nothing to
+    walk again.
 
     Takes its constraints as arguments rather than reading them from the rung
     loop it is called in. A closure over the loop would read whatever the
