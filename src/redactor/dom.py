@@ -482,6 +482,21 @@ def _choose(raw, body_only: bool, section: str, rng=None):
     return _a_section(pool, rng), rescued, False
 
 
+def _heads_a_section(pool, i: int, lead: int = 1) -> bool:
+    """Does the word at `i` sit at the top of its own section?
+
+    `sec` counts headings, so the first words carrying a new number are the
+    heading itself. `lead` allows for a heading that says "Section 107"
+    rather than "§ 107", and for nothing longer: at three it admitted "the
+    court cited § 107", which is a cross-reference and not a heading.
+    """
+    sec = pool[i].get("sec", 0)
+    first = i
+    while first > 0 and pool[first - 1].get("sec", 0) == sec:
+        first -= 1
+    return i - first <= lead
+
+
 def _named_raw(pool, start: str):
     import re as _re
     want = _re.sub(r"\s+", " ", start).strip().lower()
@@ -489,10 +504,20 @@ def _named_raw(pool, start: str):
     for i, w in enumerate(pool):
         offsets.append((len(joined), i))
         joined += _re.sub(r"\s+", " ", w["t"]).strip().lower() + " "
-    at = joined.find(want)
-    if at < 0:
+
+    # Every occurrence, not the first. A cross-reference to § 107 inside
+    # § 512 used to answer for the heading, and the slice then started in
+    # the middle of whatever sentence mentioned it. Later mentions are
+    # tried because a page is free to cite a section before reaching it.
+    at, begin = joined.find(want), None
+    while at >= 0:
+        here = next((i for off, i in offsets if off >= at), 0)
+        if _heads_a_section(pool, here):
+            begin = here
+            break
+        at = joined.find(want, at + 1)
+    if begin is None:
         return []
-    begin = next((i for off, i in offsets if off >= at), 0)
     seen, end = [], begin
     while end < len(pool):
         sec = pool[end].get("sec", 0)
@@ -752,7 +777,17 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     got = read(url, png, width=width, section=section, log=log, verdict=judged)
     if got is not None:
         shot, words = Path(got.png), got.words
-        if section and len(words) < least and log:
+        if section and not judged.named:
+            # The same rule Steel's read is held to, on the reader that
+            # reaches it first. `_choose` drew some other section, and a
+            # fat enough draw used to be published with no log line at all,
+            # which is the case the Steel guard can never see: Steel only
+            # runs when the DOM read was thin.
+            if log:
+                log(f"the DOM has no {section!r}, so its read answers a "
+                    f"different question and is set aside")
+            words = shot = None
+        elif section and len(words) < least and log:
             log(f"section {section!r} gave {len(words)} words")
 
     # The fallbacks exist for the page the DOM could not read. A page it read
@@ -836,6 +871,15 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
                 shot, words = Path(again.png), again.words
 
     if words is None or len(words) < least:
+        if section:
+            # OCR reads the screenshot and knows nothing about headings, so
+            # asked for one section it returns the page. Dropping Steel's
+            # substitution and then publishing a broader one would be the
+            # same mistake with worse words.
+            if log:
+                log(f"OCR cannot find {section!r} on a page it reads whole, "
+                    f"so it is not asked")
+            return None
         if log:
             log(f"still {0 if words is None else len(words)} words, "
                 f"reading the page again with OCR")

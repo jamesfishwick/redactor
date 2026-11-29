@@ -1634,3 +1634,101 @@ class TestReadTellsAWallFromAChallenge:
         got, verdict, _ = self._read(monkeypatch, tmp_path, BODY)
         assert got is not None
         assert verdict.refused is False and verdict.walled is False
+
+
+def sectioned(parts):
+    """Raw words carrying a heading index, the way `EXTRACT` reports them."""
+    out = []
+    for sec, text in enumerate(parts):
+        for word in text.split():
+            out.append({"t": word, "x": 10, "y": 20 * len(out), "w": 40,
+                        "h": 12, "chrome": False, "tag": "P", "sec": sec})
+    return out
+
+
+class TestASectionIsFoundByItsHeadingOnly:
+    """A passing mention is not the section.
+
+    Measured before this: with "§ 107" appearing only inside § 512 as a
+    cross-reference, `_choose` reported the section found and handed back a
+    slice starting in the middle of that sentence.
+    """
+
+    def test_a_cross_reference_does_not_answer_for_the_heading(self):
+        raw = sectioned(["§ 512 Limitations on liability",
+                         "the court cited § 107 in passing and moved on"])
+        kept, _, named = dom._choose(raw, True, "§ 107")
+        assert named is False
+        assert "cited" not in [w["t"] for w in kept[:2]]
+
+    def test_the_heading_itself_does_answer(self):
+        raw = sectioned(["§ 512 Limitations on liability",
+                         "§ 107 Fair use of a copyrighted work"])
+        kept, _, named = dom._choose(raw, True, "§ 107")
+        assert named is True
+        assert [w["t"] for w in kept[:2]] == ["§", "107"]
+
+    def test_a_mention_before_the_heading_does_not_block_it(self):
+        # A page may cite a section before it reaches it.
+        raw = sectioned(["the court cited § 107 in passing",
+                         "§ 107 Fair use of a copyrighted work"])
+        kept, _, named = dom._choose(raw, True, "§ 107")
+        assert named is True
+        assert [w["t"] for w in kept[:2]] == ["§", "107"]
+
+
+class TestTheDomsOwnSubstitutionIsCaughtToo:
+    """The rule Steel's read is held to, on the reader that runs first.
+
+    Steel only runs when the DOM read was thin, so a fat substituted DOM
+    read is the one case the Steel guard structurally cannot see. Measured
+    before this: 500 words of some other section published, no log line.
+    """
+
+    def _run(self, monkeypatch, tmp_path, steel_found, dom_words=500):
+        from redactor import source
+        asked, shots = [], []
+
+        def fake_read(url, png, **kw):
+            verdict = kw.get("verdict")
+            if kw.get("html") is not None:
+                if verdict is not None:
+                    verdict.named = steel_found
+                return (dom.Read(words(300, "s"), str(png), "T", [])
+                        if steel_found else None)
+            if verdict is not None:
+                verdict.named = False
+            return dom.Read(words(dom_words, "d"), str(png), "T", [])
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        monkeypatch.setattr(dom, "via_steel",
+                            lambda url, log=None: asked.append(url) or "<html>")
+        monkeypatch.setattr(source, "screenshot",
+                            lambda url, png, **k: shots.append(png) or png)
+        monkeypatch.setattr(source, "page_html", lambda url: None)
+        monkeypatch.setattr(source, "from_image", lambda png, **k: words(900, "o"))
+        said = []
+        got = dom.read_page("u", tmp_path / "p.png", least=120,
+                            section="§ 107", log=said.append)
+        return got, asked, shots, said
+
+    def test_a_fat_substituted_dom_read_is_set_aside(self, monkeypatch,
+                                                     tmp_path):
+        got, asked, _, said = self._run(monkeypatch, tmp_path,
+                                        steel_found=True)
+        assert asked == ["u"], "the DOM answered a different question"
+        assert got is not None and len(got[0]) == 300, "steel found it"
+        assert any("different question" in m for m in said)
+
+    def test_with_nobody_finding_it_nothing_is_published(self, monkeypatch,
+                                                         tmp_path):
+        got, _, shots, _ = self._run(monkeypatch, tmp_path, steel_found=False)
+        assert got is None, "a section nobody has is not 500 other words"
+        assert shots == [], "and OCR cannot answer a section request"
+
+    def test_ocr_is_not_asked_for_a_section(self, monkeypatch, tmp_path):
+        got, _, shots, said = self._run(monkeypatch, tmp_path,
+                                        steel_found=False, dom_words=50)
+        assert got is None
+        assert shots == []
+        assert any("reads whole" in m for m in said)
