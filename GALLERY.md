@@ -7,6 +7,20 @@ The agent writes this file. It was pruned once by hand, after the reader
 learned to skip page furniture: several early entries had erased a cookie
 banner or a nav bar rather than an article.
 
+## 2026-11-29-033234
+
+```
+transmission, clutch and housing, and
+gone too the power loss
+from the gear train. This housing had
+to be diverted from
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-033234/erasure.png)
+
+ballad, from <https://www.vintagekarts.com/mcstory.htm>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-033234)
+
+---
 ## 2026-11-29-011717
 
 ```
