@@ -131,7 +131,12 @@ def _mean_weight(space, c) -> float:
     """
     w = space.weights
     if not w:
-        return 0.0
+        # A space reaching the shortlist without weights is a wiring failure,
+        # and returning zero for every candidate made both sorts no-ops on an
+        # arbitrary order while the rung still paid the full tenfold draw.
+        # Dropping `weights=` from either construction in `climb` passed the
+        # whole suite while this answered 0.0.
+        raise ValueError("this space carries no weights, so nothing can rank it")
     idx = [i for line in c.lines for i in line]
     if not idx:
         return 0.0

@@ -665,7 +665,7 @@ class TestWeightedDraw:
 
     def test_a_weighted_draw_reaches_for_content_words(self):
         """The whole point. Uniform sampling of one page gave
-        `a truth almost ever comes the music`, five function words of seven."""
+        `a truth almost ever comes the music`, two words off the list of seven."""
         from redactor import weigh
         from redactor.candidates import Space
         from redactor.prosody import FUNCTION_WORDS, normalize
@@ -701,12 +701,20 @@ class TestWeightedDraw:
     def test_a_word_the_page_repeats_weighs_less(self):
         from redactor import weigh
         from redactor.source import Word
-        got = weigh.weights([Word(t) for t in ["whale"] * 6 + ["harpoon"]])
-        assert got[0] < got[-1]
+        # A stopword on the page, because without one the repeated content
+        # word is itself the most frequent token and takes the full floor
+        # whichever normaliser is in use. This test could not fail for its
+        # stated reason until the page had `the` on it.
+        page = ["the"] * 20 + ["whale"] * 6 + ["harpoon"]
+        got = weigh.weights([Word(t) for t in page])
+        whale, harpoon = got[20], got[-1]
+        assert whale < harpoon
+        assert whale <= 0.75, f"a word repeated six times weighs {whale:.4f}"
 
     def test_every_weight_is_at_most_one(self):
-        """Weights multiply down a path, so anything above 1 would favour a
-        long form over a short one on length alone."""
+        """Weights multiply down a path, so the bound binds harder the more
+        words a poem keeps. Anything above 1 would invert that into a runaway
+        preference for length."""
         from redactor import weigh
         from redactor.source import Word
         got = weigh.weights([Word(t) for t in MOBY])
@@ -728,7 +736,9 @@ class TestShortlist:
                  for t in ["a", "whale", "the", "harpoon"]]
 
         class OnePoem:
-            weights = None
+            # Real weights: `_mean_weight` refuses a weightless space now,
+            # because that is a wiring failure and not a draw to rank.
+            weights = (1.0, 0.5, 0.25, 0.9)
 
             def count(self):
                 return 1
@@ -752,9 +762,11 @@ class TestShortlist:
                  for t in ["a", "whale"]]
 
         class OnePoem:
-            weights = None
-
             def __init__(self):
+                # Real weights, because a weightless space is a wiring failure
+                # and `_mean_weight` now says so. A fake that carries None
+                # exercises a path production cannot reach.
+                self.weights = [1.0, 0.5]
                 self.draws = 0
 
             def count(self):
@@ -1664,12 +1676,19 @@ class TestShortlistOrdering:
         import pytest
 
         from redactor import ladder
-        from redactor.candidates import Candidate
+        from redactor.candidates import Candidate, Space
+        from redactor.prosody import FORMS
+        from redactor.source import Word
 
-        class NoWeights:
-            pass
-        with pytest.raises(AttributeError):
-            ladder._mean_weight(NoWeights(), Candidate(((0,),), 1))
+        # A real Space, because `Space.__init__` sets `weights` to None and an
+        # object with no attribute at all is not what production can hand over.
+        # The earlier version of this test used such an object, so swapping the
+        # raise back to a zero left it passing.
+        words = [Word(t) for t in MOBY[:12]]
+        space = Space(words, FORMS["lune"], max_runs=2)
+        assert space.weights is None
+        with pytest.raises(ValueError, match="no weights"):
+            ladder._mean_weight(space, Candidate(((0, 1),), 1))
 
 
 class TestDrawUnderPressure:
@@ -1956,3 +1975,123 @@ class TestDeadlineGrace:
         assert got, "a rejected best candidate emptied the rung"
         assert len(seen) <= 2 * (ladder.DEADLINE_GRACE + 1), (
             f"the grace is unbounded: {len(seen)} lines parsed after the deadline")
+
+
+class TestTheMetreGatesReject:
+    """Both gates in `_draw` must drop what they are there to drop.
+
+    The restructure moved the cheap stress check onto the pool and the parser
+    behind the shortlist, and for a while nothing failed when either stopped
+    rejecting: `pool += [c for c in new if cheap(c)]` becoming `pool += new`,
+    `if parses(c)` becoming an unconditional append, and `return pool[:sample]`
+    losing its slice all passed the whole suite.
+    """
+
+    def _words(self):
+        from redactor.source import Word
+        return [Word(t) for t in ["whale", "harpoon", "ocean", "lantern",
+                                  "compass", "rigging"]]
+
+    def _space(self, batches):
+        from redactor.candidates import Candidate
+
+        class Scripted:
+            """Hands out a fixed script of batches, then repeats the last."""
+
+            def __init__(self):
+                self.weights = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+                self.n = 0
+
+            def count(self):
+                return 10 ** 6
+
+            def sample(self, k, rng=None):
+                out = batches[min(self.n, len(batches) - 1)]
+                self.n += 1
+                return [Candidate(lines, len(lines)) for lines in out]
+
+        return Scripted()
+
+    def test_a_candidate_the_cheap_gate_rejects_never_reaches_the_pool(self):
+        from redactor import ladder
+
+        good, bad = ((0,), (1,)), ((2,), (3,))
+        space = self._space([[good, bad]])
+        # Only the first candidate scans. The gate is the only thing that can
+        # keep the other out of the pool.
+        ladder_scans, ladder_viol = ladder.scans, ladder.violations
+        ladder.scans = lambda line, pat: line[0] in ("whale", "harpoon")
+        # The parser accepts everything here, so `cheap` is the only gate that
+        # can reject. Leaving the real one in made it reject both, since
+        # espeak is absent and a failed parse now costs its candidate.
+        ladder.violations = lambda line: 0.0
+        try:
+            got = ladder._draw(space, self._words(), patterns=["01", "01"],
+                               scheme=None, sample=10, max_draws=40,
+                               deadline=float("inf"), rng=None)
+        finally:
+            ladder.scans, ladder.violations = ladder_scans, ladder_viol
+        assert {c.lines for c in got} == {good}, (
+            f"the cheap gate let {len(got)} candidates through")
+
+    def test_a_candidate_the_parser_rejects_never_reaches_the_shortlist(self):
+        from redactor import ladder
+
+        good, bad = ((0,), (1,)), ((2,), (3,))
+        space = self._space([[bad, good]])
+        ladder_scans, ladder_viol = ladder.scans, ladder.violations
+        ladder.scans = lambda line, pat: True
+        # The parser is the only gate that can tell these apart.
+        # Both lines of a candidate are parsed, so the stub has to accept
+        # every word of the one it means to pass.
+        ladder.violations = (
+            lambda line: 0.0 if line[0] in ("whale", "harpoon") else 5.0)
+        try:
+            got = ladder._draw(space, self._words(), patterns=["01", "01"],
+                               scheme=None, sample=10, max_draws=40,
+                               deadline=float("inf"), rng=None)
+        finally:
+            ladder.scans, ladder.violations = ladder_scans, ladder_viol
+        assert {c.lines for c in got} == {good}, (
+            f"the parser gate let {len(got)} candidates through")
+
+    def test_the_shortlist_is_cut_to_the_sample(self):
+        """`return pool` without the slice handed the ranker the whole 10x
+        pool, which is the cost the shortlist exists to bound."""
+        from redactor import ladder
+
+        many = [((i,), ((i + 1) % 6,)) for i in range(6)]
+        space = self._space([many])
+        ladder_scans = ladder.scans
+        ladder.scans = lambda line, pat: True
+        try:
+            got = ladder._draw(space, self._words(), patterns=None, scheme=None,
+                               sample=2, max_draws=40,
+                               deadline=float("inf"), rng=None)
+        finally:
+            ladder.scans = ladder_scans
+        assert len(got) == 2, f"the shortlist came back {len(got)} long"
+
+    def test_the_violation_threshold_is_the_gate(self):
+        """Raising `max_viols` out of the way must change what survives."""
+        from redactor import ladder
+
+        space = self._space([[((0,), (1,)), ((2,), (3,))]])
+        ladder_scans, ladder_viol = ladder.scans, ladder.violations
+        ladder.scans = lambda line, pat: True
+        # Both lines of a candidate are parsed, so the stub has to accept
+        # every word of the one it means to pass.
+        ladder.violations = (
+            lambda line: 0.0 if line[0] in ("whale", "harpoon") else 5.0)
+        try:
+            strict = ladder._draw(space, self._words(), patterns=["01", "01"],
+                                  scheme=None, sample=10, max_draws=40,
+                                  deadline=float("inf"), rng=None, max_viols=1)
+            loose = ladder._draw(self._space([[((0,), (1,)), ((2,), (3,))]]),
+                                 self._words(), patterns=["01", "01"],
+                                 scheme=None, sample=10, max_draws=40,
+                                 deadline=float("inf"), rng=None, max_viols=99)
+        finally:
+            ladder.scans, ladder.violations = ladder_scans, ladder_viol
+        assert len(strict) == 1
+        assert len(loose) == 2, "the threshold made no difference"
