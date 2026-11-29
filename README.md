@@ -112,15 +112,15 @@ a / it / the / week. / Start / Ollama / exactly / partners / connector / guideli
 
 ## How it looks
 
-Two styles, one geometry. `black` lays an opaque bar over the erased words. `whiteout` is the default, and imitates correction fluid brushed over a printed page, after Mary Ruefle's _A Little White Shadow_: strokes dragged along the lines of type, ragged where they stop, thin in places so the covered words ghost through.
+Two styles, one geometry. `black` lays an opaque bar over the erased words. `whiteout` is the default, and imitates correction fluid brushed over a printed page, after Mary Ruefle's _A Little White Shadow_: strokes dragged along the lines of type, ragged where they stop, and opaque enough that what they cover reads as a smudge rather than as words.
 
 One mark per run of erased words in either style, lifted wherever a word is kept. A phrase of four covered words takes one stroke and the kept word after it takes none, so what the finished page shows is word-shaped marks with paper between them. The column used to be covered in a single pass with the survivors composited back, which is cheaper and wrong twice over: a rectangle of fluid has no word shapes in it, so the page read as a blank panel, and it painted whatever else shared the column. Figures, rules and interface all came out white. Nothing is painted now that a word was not measured at, which is also what keeps the leading between two lines as paper rather than welding them into a slab. The cost is that anything the reader found no box for stays on the page, where covering the column used to catch it by accident.
 
-![Two erasures of the Hacker News guidelines, one per style, each with its own poem. On the left, white strokes of differing lengths lie along the lines of type on cream paper, with cream showing between every line and around the surviving phrases, which sit in black on paper nothing has touched. On the right, black bars in the same places on the same cream, the kept words again on bare paper between them](docs/whiteout-vs-black.png)
+![Two erasures of the Hacker News guidelines, one per style, each with its own poem. On the left, white strokes of differing lengths lie along the lines of type on cream paper, with cream showing between every line and around the surviving phrases, which sit in black on paper nothing has touched. On the right, the same page in the other style, black bars where the left panel has white ones, its own kept words on bare paper between them](docs/whiteout-vs-black.png)
 
 The fluid is mixed from the page rather than fixed. Sampling Ruefle's scan gives paper at `(237,212,188)` and fluid at `(244,240,242)`, so the rule is to take most of the color out of the background and raise its lightness. Applied to that same paper it returns `(245,243,241)`. That keeps the two in one family on any page, instead of dropping a white that belongs to no page onto a cream one or a dark one. `--fluid '#f5f3f1'` overrides it.
 
-Hacker News reads `(250,250,240)`, so the fluid lands at white and the kept words stay on the cream the page already had. What is left of the covered text is the ghost showing through the thin places.
+Hacker News reads `(250,250,240)`, so the fluid lands at white and the kept words stay on the cream the page already had. Inside a stroke the fluid measures flat, so what the covered text leaves is a change of tone at the stroke's edges rather than a shape under it.
 
 ![A detail of the same page at full size. One surviving phrase in crisp black on the page's own cream, the stroke that covers the rest of its line stopping short of it on both sides, and separate strokes on the lines above and below with cream paper between them](docs/whiteout-cream-page.png)
 

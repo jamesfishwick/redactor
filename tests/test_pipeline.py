@@ -830,20 +830,32 @@ class TestErasePixels:
         assert self.contrast(out, (40, 38, 240, 50)) > 0.15, "kept line lost"
 
     def illustrated(self, tmp_path):
-        """A page of type with a picture pasted into the middle of it.
+        """A page of type with a picture set into the text column.
 
-        The picture carries no word box, which is what makes it a picture as
-        far as this module is concerned.
+        The picture carries no word box, which is what makes it a picture
+        as far as this module is concerned. It has to sit inside the
+        column, with type on the lines above and below it and on either
+        side of it on its own lines. Beside the column it proved nothing:
+        the wash this test is named against covered the column only, so a
+        plate outside it came through untouched and the test passed
+        against the bug. Measured, the drift against the old renderer was
+        exactly 0.0.
         """
         png = tmp_path / "illustrated.png"
-        pitch, h, art = 18, 12, (260, 40, 380, 200)
-        draw = []
-        words = []
+        pitch, h = 18, 12
+        art = (150, 92, 270, 184)
+        draw, words = [], []
         for i in range(16):
             y = 20 + i * pitch
-            draw += glyph_marks(40, y, 200, h)
-            words.append(Word(f"w{i}", left=40, top=y, width=200, height=h,
-                              line=f"L{i}"))
+            if art[1] - h <= y <= art[3]:
+                for left, width in ((40, 100), (280, 100)):
+                    draw += glyph_marks(left, y, width, h)
+                    words.append(Word(f"w{i}x{left}", left=left, top=y,
+                                      width=width, height=h, line=f"L{i}"))
+            else:
+                draw += glyph_marks(40, y, 340, h)
+                words.append(Word(f"w{i}", left=40, top=y, width=340,
+                                  height=h, line=f"L{i}"))
         subprocess.run(["magick", "-size", f"420x{20 + 16 * pitch + 20}",
                         "xc:#edd4bc", "-fill", "#2a2018", *draw,
                         "-fill", "#8c2f39",
@@ -860,6 +872,16 @@ class TestErasePixels:
         pixels, which must come through the render untouched.
         """
         png, ws, art = self.illustrated(tmp_path)
+        # Without this the plate can sit clear of every stroke the renderer
+        # could possibly draw, and the assertion below holds for a renderer
+        # that washes the whole column.
+        assert min(w.left for w in ws) < art[0] and \
+            art[2] < max(w.left + w.width for w in ws), (
+                "the plate has to be inside the text column to prove "
+                "anything")
+        assert any(w.top < art[1] for w in ws) and \
+            any(w.top > art[3] for w in ws), (
+                "the plate needs type above and below it")
         monkeypatch.setattr(render, "_frame",
                             lambda rendered, *a, **k: rendered)
         out = render.erase(png, ws, [3], tmp_path / "art.png",
@@ -1372,8 +1394,140 @@ class TestTheStrokeReachesPastItsOwnWord:
             for i, word in enumerate(words):
                 if i in keep:
                     continue
-                assert darkest_column(out, word) > 120, (
+                # Baseline is 254 on a covered word. The defect this test
+                # exists for, a pad of zero letting Displace pull an end
+                # inside its own word, measured 184 at the worst seed, so a
+                # bar of 120 sat below it and the guard was dead.
+                assert darkest_column(out, word) > 250, (
                     f"seed {seed} left a column of {word.text!r} uncovered")
+
+
+@needs_magick
+class TestARunTallerThanTheMedianLineIsStillCovered:
+    """A stroke was sized from the page's median leading, not from its own run.
+
+    `tall` came from `pitch` with no floor, so a run whose type is taller
+    than the median line got a stroke sized for the body. Measured on one
+    40px heading over 12px body at a pitch of 20: the stroke drew 16px and
+    left 17 of the heading's 40 rows at full ink, one band above the mark
+    and another below. It reads as deliberate, which is why looking at the
+    gallery never caught it.
+
+    Rows rather than columns, because `darkest_column` collapses a box
+    down its length and a heading covered only through the middle still
+    averages light enough to pass that.
+    """
+
+    def _page(self, tmp_path, head=40, body=12, pitch=20, lines=16):
+        png = tmp_path / "mixed.png"
+        words, draw, y = [], [], 0
+        draw += glyph_marks(40, 24, 420, head - 8)
+        words.append(Word("HEADLINE", left=40, top=20, width=420,
+                          height=head, line="H"))
+        for i in range(lines):
+            y = 20 + head + 30 + i * pitch
+            draw += glyph_marks(40, y + 3, 420, body - 4)
+            words.append(Word(f"w{i}", left=40, top=y, width=420,
+                              height=body, line=f"L{i}"))
+        subprocess.run(["magick", "-size", f"520x{y + pitch + 40}",
+                        "xc:#f6f6ef", "-fill", "#222018", *draw, str(png)],
+                       check=True)
+        return png, words
+
+    def _rows(self, image, word):
+        out = subprocess.run(
+            ["magick", str(image), "-crop",
+             f"{word.width}x{word.height}+{word.left}+{word.top}",
+             "+repage", "-colorspace", "Gray",
+             "-resize", f"1x{word.height}!", "-depth", "8", "txt:-"],
+            capture_output=True, text=True, check=True).stdout
+        return [int(ln.split("gray(")[1].split(")")[0])
+                for ln in out.splitlines() if "gray(" in ln]
+
+    @pytest.mark.parametrize("style", ["whiteout", "black"])
+    def test_a_heading_keeps_no_row_of_its_ink(self, tmp_path, monkeypatch,
+                                               style):
+        # Page coordinates have to survive, and `_frame` moves everything.
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        png, words = self._page(tmp_path)
+        heading = words[0]
+        pitch = words[2].top - words[1].top
+        # Without this the fixture never reaches the clamp and the test
+        # passes for the wrong reason.
+        assert pitch < heading.height, (
+            f"fixture misses the clamp: heading {heading.height}px must be "
+            f"taller than the {pitch}px line pitch")
+        assert min(self._rows(png, heading)) < 200, (
+            "fixture heading carries no ink to cover")
+
+        out = render.erase(png, words, [3], tmp_path / f"{style}.png",
+                           style=style, seed=1)
+        rows = self._rows(out, heading)
+        # Ink reads near 139 where a glyph row is half stem and half paper.
+        # Fluid reads near 254 and a bar near 0, so the surviving band sits
+        # between them whichever style drew it.
+        left = [i for i, v in enumerate(rows) if 60 < v < 200]
+        assert not left, (
+            f"{style} left {len(left)} of {len(rows)} heading rows carrying "
+            f"ink, at {left}")
+
+
+@needs_magick
+class TestTheFluidStaysNearlyOpaque:
+    """`GHOST_FLOOR` is what bounds how far the fluid thins, and was loose.
+
+    The erased-word checks ask whether a word's ink survives, and the
+    blurred ground under the fluid lightens it enough to pass them on its
+    own. Swept, every floor down to fully transparent passed all 19 render
+    tests, so the one constant standing between the renderer and legible
+    erased text had no guard and its docstring said the checks held from
+    roughly 0.4 upwards.
+
+    Measured on this fixture, the darkest pixel inside an erased word's
+    box: 254 at 0.96, 252 at 0.90, 249 at 0.80, 243 at 0.60, 225 at 0.00.
+    """
+
+    def test_an_erased_word_keeps_no_dark_pixel(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        png = tmp_path / "lines.png"
+        words, draw = [], []
+        for i in range(12):
+            y = 20 + i * 20
+            draw += glyph_marks(40, y + 2, 420, 8)
+            words.append(Word(f"w{i}", left=40, top=y, width=420, height=12,
+                              line=f"L{i}"))
+        subprocess.run(["magick", "-size", "520x300", "xc:#f6f6ef",
+                        "-fill", "#222018", *draw, str(png)], check=True)
+        assert render.GHOST_FLOOR <= 1.0
+        out = render.erase(png, words, [3], tmp_path / "out.png",
+                           style="whiteout", seed=1)
+        for i, word in enumerate(words):
+            if i == 3:
+                continue
+            darkest = float(subprocess.run(
+                ["magick", str(out), "-crop",
+                 f"{word.width}x{word.height}+{word.left}+{word.top}",
+                 "+repage", "-colorspace", "Gray",
+                 "-format", "%[fx:minima*255]", "info:"],
+                capture_output=True, text=True, check=True).stdout)
+            assert darkest > 250, (
+                f"the fluid over {word.text!r} thinned to {darkest:.1f}, "
+                f"so GHOST_FLOOR={render.GHOST_FLOOR} is too low")
+
+
+class TestPageHeightIsTheHeight:
+    """`page_height` feeds `limit`, which sizes both the window and the band.
+
+    Returning the width is the mutation this repo has been bitten by
+    before, and it is silent on any capture that is not square, which is
+    every real capture. Needs no ImageMagick, so CI runs it.
+    """
+
+    def test_it_is_the_second_of_the_two_numbers(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(render, "page_size", lambda *a, **k: (1100, 5000))
+        assert render.page_height(tmp_path / "shot.png") == 5000
 
 
 class TestIdentifyReportingNothingIsAFailure:

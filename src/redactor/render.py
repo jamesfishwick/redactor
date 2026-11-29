@@ -40,29 +40,37 @@ GHOST_FLOOR = 0.96
 """Thinnest the fluid is allowed to get, as alpha.
 
 Set by what stays unreadable rather than by taste. Once the fluid stopped
-covering the column and started covering words, this had to rise: a wash over
-a whole block hid its text by sheer area, and a stroke the width of one word
-hides nothing it does not actually cover. At 0.90 the erased lines came back
-as legible grey type. At 0.96, against the blurred ground below, what shows
-is a smudge carrying a word's shape and none of its letters.
+covering the column and started covering words this had to rise, because a
+wash over a whole block hid its text by sheer area and a stroke the width of
+one word hides nothing it does not cover. The value itself was chosen by
+looking at a rendered page.
 
-Nothing in the suite binds this number: the erased-word checks pass anywhere
-from roughly 0.4 upwards. It is a judgement made by looking, not a measured
-threshold, and it should be read as one."""
+What is measured is its effect. On a fixture of 12px type, the darkest pixel
+inside an erased word's box runs 254 at this floor, 252 at 0.90, 249 at 0.80,
+243 at 0.60 and 225 at fully transparent. `TestTheFluidStaysNearlyOpaque`
+holds the bar at 250, which admits 0.90 and refuses 0.80.
+
+The blurred ground under the fluid does most of the hiding, which is why
+every value down to zero passed the erased-word checks before that test
+existed. Those checks constrain the pair, not this number."""
 
 MARGIN = 14
 """Paper included when sampling the background, so the sample is not starved
 on a page whose text runs to the edge of its column."""
 
 FLUID_PAD = 20
-"""How far past the text the fluid is laid before its edge is torn.
+"""Part of how far the covered band reaches past the window, in pixels.
 
-The tear pulls the edge back by at most its own amplitude, so this bounds how
-far it can retreat: as long as the pad exceeds the amplitude, no word the poem
-does not keep can be uncovered by a stroke that happened to end short."""
+Summed with TEAR and scaled by the text size in `covered`, which is the only
+thing either constant now drives. The displacement that frays a stroke runs
+after the mask is drawn and can pull an end inwards, so the band has to
+start before the window does or a frayed end lands on the visible edge."""
 
 TEAR = 16
-"""Amplitude of the torn edge, in pixels. Must stay under FLUID_PAD."""
+"""The rest of that reach. Together the two must exceed the amplitude.
+
+The amplitude is `drift` in `_strokes`, taken from the text size rather than
+from either of these. Nothing tears an edge by this number."""
 
 
 
@@ -103,11 +111,30 @@ def text_unit(words, baseline: float = BASELINE_TEXT) -> float:
 
 
 def _runs(indices: list[int], words) -> list[list[int]]:
-    """Group kept indices into spans that are adjacent in the source and share
-    a line on the page."""
+    """Group indices into spans adjacent in the source and on one line, with
+    no gap between them wide enough to be something other than a space.
+
+    The gap test is what keeps a stroke off a plate set into the column.
+    Adjacency in the source says nothing about adjacency on the page: the
+    words either side of a picture are consecutive and share a line, so
+    without it they are one run and the single box drawn for that run
+    spans the picture. Measured, a dark red plate came out of the render
+    at 0.87 grey against 0.55 on the page.
+
+    A space at this type size runs a few pixels and a stroke's own
+    overshoot is about seven, so the bar sits well above both. A justified
+    line stretches its spaces and still falls under it.
+    """
     out: list[list[int]] = []
     for i in indices:
-        if out and i == out[-1][-1] + 1 and words[i].line == words[out[-1][-1]].line:
+        joins = False
+        if out:
+            prev = words[out[-1][-1]]
+            joins = (i == out[-1][-1] + 1
+                     and words[i].line == prev.line
+                     and words[i].left - (prev.left + prev.width)
+                     <= max(6, round(prev.height * 1.5)))
+        if joins:
             out[-1].append(i)
         else:
             out.append([i])
@@ -497,15 +524,27 @@ def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
         # table rows were welding.
         #
         # Taking the gap first and fitting the stroke into what is left
-        # holds at every ratio. On a tight page the stroke insets into the
-        # line box instead of overshooting it, which still covers the type,
-        # because the part it gives up is the half-leading.
+        # holds while a run's own type is no taller than the page's median
+        # line. Floored at `high` because it is not always: one heading
+        # among body text is a run of 40px boxes on a pitch of 20, and
+        # fitting that stroke to the pitch left 17 of the heading's 40 rows
+        # at full ink, in a band above the mark and another below it. The
+        # same arithmetic fires whenever the median is wrong about a run,
+        # which two offset columns are enough to cause.
+        #
+        # The floor cannot weld two lines, because a stroke never exceeds
+        # the box it was measured from. Boxes that already overlap had no
+        # leading between them to keep.
         want = round(high * 0.12)
         if pitch > 0:
             gap = max(2, round(pitch * 0.18))
-            tall = min(high + 2 * want, max(4, pitch - gap))
+            tall = min(high + 2 * want, max(high, pitch - gap))
         else:
             tall = high + 2 * want
+        # A placed word is one with a width, so a height of zero reaches
+        # here and gives y1 = y0 - 1. ImageMagick accepts that reversed
+        # rectangle, paints nothing, and exits clean.
+        tall = max(1, tall)
         reach = max(2, round(high * 0.35))
         # Jitter runs along the stroke and not across it. Varying the top and
         # bottom edges by even a pixel each closes a tight leading now and
@@ -592,7 +631,7 @@ def _spare(mask: Path, words, keep: list[int], magick: str,
     ox, oy = origin
     marks = [f"rectangle {w.left - ox},{w.top - oy} "
              f"{w.left + w.width - 1 - ox},{w.top + w.height - 1 - oy}"
-             for w in (words[i] for i in keep if i < len(words)) if w.placed]
+             for w in (words[i] for i in keep if 0 <= i < len(words)) if w.placed]
     for at in range(0, len(marks), 400):
         _run([magick, str(mask), "-fill", "black",
               "-draw", " ".join(marks[at:at + 400]), str(mask)])
@@ -615,12 +654,16 @@ def _whiteout(png: Path, words, keep, dest: Path, box, magick: str,
         shutil.copyfile(png, dest)
         return dest
 
-    # Streaks along the line of type. Counted over the lines on the page, so
-    # the grain stays the size of a brush mark rather than scaling with how
-    # much of the page is being covered.
+    # Streaks along the line of type, counted over the lines the raster
+    # holds rather than the whole page's. The raster is the strokes' own
+    # bounding box, so dividing a long document's line count into it gives
+    # a pass under a pixel tall: measured, a 419x538 band of strokes drew
+    # 22.4px passes at 24 page lines and 0.54px at 1000, and `_brush`'s own
+    # floors then flatten the layer to grain. The grain would otherwise
+    # depend on how long the source page was.
     mask, (bx, by, bw, bh) = drawn
-    placed = [x for x in words if x.placed]
-    passes = max(2, len({x.line for x in placed}))
+    under = [x for x in words if x.placed and by <= x.top <= by + bh - 1]
+    passes = max(2, len({x.line for x in under}))
     streaks = _brush((bw, bh), passes, work / "_brush.png", magick, seed, unit)
 
     # Thin places live inside the strokes, so the streak field is multiplied
@@ -663,12 +706,9 @@ def _whiteout(png: Path, words, keep, dest: Path, box, magick: str,
 
 
 def _cleanup(work: Path) -> None:
-    for pattern in ("_chip*.png", "_cmask*.png"):
-        for f in work.glob(pattern):
-            f.unlink()
-    for name in ("_alpha.png", "_brush.png", "_band.png", "_edge.png",
-                 "_fluid.png", "_ghost.png", "_base.png", "_strokes.png",
-                 "_flat.png", "_strokenoise.png"):
+    for name in ("_alpha.png", "_bar.png", "_brush.png", "_band.png",
+                 "_fine.png", "_fluid.png", "_ghost.png", "_long.png",
+                 "_strokes.png", "_flat.png", "_strokenoise.png"):
         (work / name).unlink(missing_ok=True)
 
 
