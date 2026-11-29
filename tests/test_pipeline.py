@@ -767,7 +767,11 @@ class TestShortlist:
         space = OnePoem()
         ladder._draw(space, words, patterns=["01"], scheme=None, sample=60,
                      max_draws=40000, deadline=float("inf"), rng=None)
-        assert space.draws <= 3, f"kept drawing a spent space {space.draws} times"
+        # One empty batch no longer ends it, because a weighted draw repeats
+        # its favourites while plenty is still unseen. A space holding one poem
+        # still runs out within a few batches of the threshold.
+        assert space.draws <= ladder.DRY_BATCHES + 2, (
+            f"kept drawing a spent space {space.draws} times")
 
     def test_the_shortlist_is_the_best_of_a_bigger_pool(self, monkeypatch):
         from redactor import ladder
@@ -1337,3 +1341,499 @@ class TestFraming:
         assert origins[0] == 0
         assert origins[1] > 5000
 
+
+
+class TestWeightedDrawIsProportional:
+    """The draw must match the weights the table was built with.
+
+    The feature shipped without this and was half wrong: `_build` multiplied
+    each keep branch by its word's weight and `sample` descended the raw child
+    cell, so the factor cancelled out of every decision. Function-word share
+    still fell, which is the observable the first tests checked, so nothing in
+    a nine-test class could see it.
+    """
+
+    def _page(self):
+        from redactor.source import Word
+        return [Word(t) for t in MOBY]
+
+    def _target(self, words, weights, form):
+        """Exact probability of every poem, from the enumerator."""
+        out = {}
+        for c in Enumerator(words, form, max_runs=2).all():
+            p = 1.0
+            for line in c.lines:
+                for i in line:
+                    p *= weights[i]
+            out[tuple(c.lines)] = p
+        total = sum(out.values())
+        return {k: v / total for k, v in out.items()}
+
+    def test_the_draw_matches_the_weights_it_was_built_with(self):
+        """Total variation against the exact product-of-weights distribution.
+
+        Measured 0.3751 to 0.3892 with the factor missing from the descent and
+        0.0116 to 0.0163 with it, over 200,000 draws of a 1,521-poem space. The
+        threshold sits between those two bands, so it fails loudly either way.
+        """
+        import random
+        from collections import Counter
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        w = weigh.weights(words)
+        form = FORMS["lune"]
+        target = self._target(words, w, form)
+        # ask=1 puts the floor at WEIGHT_RATIO, well under this space, so the
+        # weighted table is the one descended.
+        space = Space(words, form, max_runs=2, weights=w, ask=1)
+        assert space._draws_weighted()
+
+        rng = random.Random(7)
+        drawn, n = Counter(), 200_000
+        for _ in range(n // 50):
+            for c in space.sample(50, rng):
+                drawn[tuple(c.lines)] += 1
+        tv = 0.5 * sum(abs(drawn.get(k, 0) / n - target[k]) for k in target)
+        assert tv < 0.05, f"draw is {tv:.4f} in total variation from its weights"
+
+    def test_poems_of_equal_weight_are_drawn_equally_often(self):
+        """The within-group check, which is what a total does not show.
+
+        With the factor dropped, poems the weights call equally likely came
+        back at rates 29 times apart.
+        """
+        import random
+        from collections import Counter
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        w = weigh.weights(words)
+        form = FORMS["lune"]
+        target = self._target(words, w, form)
+        n = 240_000
+        groups = {}
+        for poem, p in target.items():
+            groups.setdefault(round(p, 7), []).append(poem)
+        # A group needs enough members to be a distribution and enough
+        # probability that 240,000 draws can see it. Picking the biggest group
+        # instead gave peers expected fewer than one draw each, where zero is
+        # the ordinary outcome and the test cannot fail for its stated reason.
+        usable = [k for k, v in groups.items() if len(v) >= 6 and k * n >= 60]
+        assert usable, "no group of equal-weight poems is frequent enough to measure"
+        key = max(usable, key=lambda k: len(groups[k]))
+        peers = groups[key]
+
+        space = Space(words, form, max_runs=2, weights=w, ask=1)
+        rng = random.Random(11)
+        drawn = Counter()
+        for _ in range(n // 60):
+            for c in space.sample(60, rng):
+                drawn[tuple(c.lines)] += 1
+        rates = [drawn.get(p, 0) for p in peers]
+        assert min(rates) > 0, "a poem of ordinary weight was never drawn"
+        spread = max(rates) / min(rates)
+        assert spread < 4, (
+            f"{len(peers)} poems of equal weight drawn {spread:.1f}x apart")
+
+    def test_the_build_and_the_descent_share_one_factor(self):
+        """Neither half can be changed alone.
+
+        The two were written apart and disagreed, which neither file shows when
+        read by itself. This fails if the descent stops consulting the shared
+        factor.
+        """
+        from redactor import candidates, weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        w = weigh.weights(words)
+        seen = []
+        real = candidates._keep_factor
+        candidates._keep_factor = lambda weights, i: (seen.append(i), real(weights, i))[1]
+        try:
+            space = Space(words, FORMS["lune"], max_runs=2, weights=w, ask=1)
+            space.sample(5, __import__("random").Random(1))
+        finally:
+            candidates._keep_factor = real
+        assert seen, "the descent never asked for a keep factor"
+
+
+class TestWeightingStandsDown:
+    """A space no bigger than the ask draws uniformly."""
+
+    def _page(self, n=20):
+        from redactor.source import Word
+        return [Word(t) for t in MOBY[:n]]
+
+    def test_a_thin_space_is_drawn_uniformly(self):
+        """The guard the ballad regression bought.
+
+        Weighting a fourteen-poem rung returned the same poem until the rung
+        gave up and the page published nothing. Deleting the guard passed all
+        192 tests before this existed.
+        """
+        import random
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        w = weigh.weights(words)
+        form = FORMS["lune"]
+        n = Space(words, form, max_runs=2).count()
+        # An ask this space cannot afford to concentrate on.
+        ask = n
+        heavy = Space(words, form, max_runs=2, weights=w, ask=ask)
+        assert not heavy._draws_weighted(), (
+            f"a space of {n} draws weighted against an ask of {ask}")
+        plain = Space(words, form, max_runs=2)
+        a = [c.lines for c in plain.sample(40, random.Random(3))]
+        b = [c.lines for c in heavy.sample(40, random.Random(3))]
+        assert a == b, "the stood-down draw differs from the unweighted one"
+
+    def test_a_space_well_clear_of_the_ask_is_weighted(self):
+        """The other side of the boundary.
+
+        Keying this on the batch size instead of the ask made it true by
+        construction for every space between the ask and ten times it, so
+        weighting was inert across that whole band and nothing said so.
+        """
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page(43)
+        w = weigh.weights(words)
+        space = Space(words, FORMS["lune"], max_runs=2, weights=w, ask=60)
+        assert space.count() >= 60 * space.WEIGHT_RATIO
+        assert space._draws_weighted()
+
+    def test_the_decision_does_not_move_with_the_batch_size(self):
+        """One rung's pool must not mix two distributions.
+
+        The metered path shrinks its batch as the budget is spent, so a guard
+        reading the batch size flipped partway through a single call.
+        """
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page(43)
+        w = weigh.weights(words)
+        space = Space(words, FORMS["lune"], max_runs=2, weights=w, ask=60)
+        first = space._draws_weighted()
+        for k in (5, 60, 120, 600, 6000):
+            space.sample(min(k, 3), __import__("random").Random(1))
+            assert space._draws_weighted() == first, (
+                f"the table in use changed when the batch was {k}")
+
+    def test_the_count_stays_exact_and_the_int_table_is_released(self):
+        """The gallery prints this number, so weighting must not touch it."""
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page(43)
+        w = weigh.weights(words)
+        form = FORMS["lune"]
+        exact = Space(words, form, max_runs=2).count()
+        space = Space(words, form, max_runs=2, weights=w, ask=1)
+        space.sample(5, __import__("random").Random(1))
+        assert space.count() == exact
+        assert isinstance(space.count(), int)
+        assert space._table is None, "the integer table is still resident"
+
+
+class TestWeightsAreValidated:
+    """`Space` refuses a weights vector it cannot draw from."""
+
+    def _page(self):
+        from redactor.source import Word
+        return [Word(t) for t in MOBY[:12]]
+
+    def test_a_short_vector_names_the_mismatch(self):
+        import pytest
+
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        with pytest.raises(ValueError, match="11 entries for 12 words"):
+            Space(words, FORMS["lune"], max_runs=2, weights=[1.0] * 11)
+
+    def test_an_all_zero_vector_is_refused_instead_of_spinning(self):
+        """Every branch scores zero, nothing is kept, and `sample` never
+        returns. A hang is the one failure a test cannot catch politely."""
+        import pytest
+
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        with pytest.raises(ValueError, match="all zero"):
+            Space(words, FORMS["lune"], max_runs=2, weights=[0.0] * len(words))
+
+
+class TestShortlistOrdering:
+    """`_mean_weight` must score what the sampler scores."""
+
+    def _words(self, n):
+        from redactor.source import Word
+        return [Word(t) for t in MOBY[:n]]
+
+    def _space(self, weights):
+        class FakeSpace:
+            pass
+        s = FakeSpace()
+        s.weights = list(weights)
+        return s
+
+    def test_the_sort_agrees_with_the_table_not_with_an_average(self):
+        """Geometric, because a cell accumulates a product.
+
+        An arithmetic mean orders differently: these two poems swap places
+        between the two means, and the sampler prefers the one the product
+        prefers. On one page's 918 poems the orders disagreed on 37,596 of
+        420,903 pairs.
+        """
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        # One poem of four even words, one with a single very bad word. Equal
+        # arithmetic mean, different product, and the bad word is the case the
+        # weighting exists to catch.
+        space = self._space([0.55, 0.55, 0.55, 0.55, 1.0, 0.9, 0.2, 0.1])
+        even = Candidate(((0, 1, 2, 3),), 1)
+        spiky = Candidate(((4, 5, 6, 7),), 1)
+        import statistics
+        # Identical arithmetic mean by construction, so an average cannot tell
+        # these apart and the assertion below can only pass on the product.
+        assert (statistics.fmean([0.55] * 4)
+                == pytest.approx(statistics.fmean([1.0, 0.9, 0.2, 0.1])))
+        assert ladder._mean_weight(space, even) > ladder._mean_weight(space, spiky), (
+            "an average ranked the poem with a dud word level with a steady one")
+
+    def test_the_sort_is_per_word_not_a_total(self):
+        """A total ranks by how few words a poem keeps.
+
+        Weights sit in (0, 1], so a product shrinks with every word. Two good
+        words would beat six fair ones on the total while being the thinner
+        poem.
+        """
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        space = self._space([1.0, 1.0] + [0.5] * 6)
+        short = Candidate(((0, 1),), 1)
+        long_ = Candidate(((2, 3, 4, 5, 6, 7),), 1)
+        import math
+        assert math.prod([1.0, 1.0]) > math.prod([0.5] * 6)
+        # Per word the two-word poem is better, which is what the sort reports.
+        assert ladder._mean_weight(space, short) > ladder._mean_weight(space, long_)
+        # And the gap is the per-word one, not the product one.
+        assert ladder._mean_weight(space, long_) == 0.5
+        assert ladder._mean_weight(space, short) == 1.0
+
+    def test_a_space_without_weights_is_a_wiring_failure(self):
+        """Not a silent zero.
+
+        Reading the attribute defensively meant a `Space` built without
+        `weights=` scored every candidate 0.0, both sorts became no-ops, and
+        the rung paid the full tenfold draw for an arbitrary order.
+        """
+        import pytest
+
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        class NoWeights:
+            pass
+        with pytest.raises(AttributeError):
+            ladder._mean_weight(NoWeights(), Candidate(((0,),), 1))
+
+
+class TestDrawUnderPressure:
+    """What `_draw` returns when the budget runs out or the space thins."""
+
+    def _words(self, n=4):
+        from redactor.source import Word
+        # Distinct words, because the rhyme gate rejects two lines closing on
+        # the same one and would reject every candidate here.
+        return [Word(t) for t in ["whale", "harpoon", "ocean", "lantern",
+                                  "compass", "rigging", "tiller", "fathom"][:n]]
+
+    def test_a_spent_deadline_returns_what_was_vetted(self):
+        """The draw loop exits *when* the deadline passes, so a filter that
+        checks the clock before its first candidate throws away a full pool.
+        Measured 0 candidates back against 60 with the clock untouched."""
+        import time
+
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        class Pair:
+            def __init__(self):
+                self.weights = [1.0, 0.9, 0.8, 0.7]
+
+            def count(self):
+                return 10 ** 6
+
+            def sample(self, k, rng=None):
+                return [Candidate(((0,), (1,)), 2), Candidate(((2,), (3,)), 2)] * k
+
+        real = time.monotonic
+        calls = []
+
+        def clock():
+            calls.append(1)
+            # Normal for the first reading, past the deadline after that, so
+            # the draw loop fills the pool and then finds itself out of time.
+            return real() + (0.0 if len(calls) <= 1 else 1e6)
+
+        ladder.time.monotonic = clock
+        try:
+            got = ladder._draw(Pair(), self._words(), patterns=None, scheme="AA",
+                               sample=60, max_draws=400,
+                               deadline=real() + 90, rng=None)
+        finally:
+            ladder.time.monotonic = real
+        assert got, "a spent deadline threw away a pool that had cleared the gates"
+
+    def test_one_batch_of_repeats_does_not_end_a_weighted_draw(self):
+        """A weighted sampler shows its favourites first, so early batches
+        repeat while plenty is still unseen: one 918-poem rung stopped at 286
+        distinct where a uniform draw reached 897."""
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        class Slow:
+            """One new poem, then a batch of nothing but repeats, and so on.
+
+            The first repeat lands on batch two, which is what makes the single
+            empty batch and the run of three tell apart. An earlier version of
+            this fake gave new poems on both of the first two batches, so the
+            first repeat fell on batch three and the assertion below held even
+            with the threshold at one.
+            """
+
+            def __init__(self):
+                self.weights = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3]
+                self.batches = 0
+
+            def count(self):
+                return 10 ** 6
+
+            def sample(self, k, rng=None):
+                self.batches += 1
+                i = min((self.batches - 1) // 2, len(self.weights) - 2)
+                return [Candidate(((i,), (i + 1,)), 2)] * k
+
+        space = Slow()
+        got = ladder._draw(space, self._words(8), patterns=None, scheme="AA",
+                           sample=4, max_draws=60, deadline=float("inf"),
+                           rng=None)
+        assert space.batches > 2, (
+            f"stopped after {space.batches} batches on the first repeat")
+        assert len({c.lines for c in got}) >= 2
+
+
+class TestRarityDiscriminates:
+    """The rarity signal has to separate the words the sampler chooses between."""
+
+    def test_a_repeated_content_word_is_penalised_on_a_page_of_stopwords(self):
+        """`most` was the commonest token overall, which on English prose is
+        always a function word. That set the denominator so high that a word
+        repeated fifty times weighed 0.9727 against 1.0000 for a word used
+        once, a gap of 2.7%."""
+        import itertools
+        import string
+
+        from redactor import weigh
+        from redactor.prosody import normalize
+        from redactor.source import Word
+
+        distinct = ["".join(t) for t in
+                    itertools.islice(itertools.product(string.ascii_lowercase, repeat=4), 400)]
+        assert len({normalize(d) for d in distinct}) == len(distinct), \
+            "the filler tokens collapsed under normalize, so the page is degenerate"
+        page = ["the"] * 300 + ["agent"] * 50 + distinct
+        words = [Word(t) for t in page]
+        w = weigh.weights(words)
+        by = {normalize(t): w[i] for i, t in enumerate(page)}
+        hapax = by[normalize(distinct[0])]
+        assert hapax == 1.0
+        # Half the distance to the floor or better, against the 3% the old
+        # normaliser managed.
+        assert by["agent"] <= 0.75, (
+            f"a word used 50 times weighs {by['agent']:.4f} against {hapax:.4f}")
+        # And the function word still bottoms out below every content word.
+        assert by["the"] < by["agent"]
+
+
+class TestRankerContract:
+    """The prompt, the budget and the tie-break."""
+
+    def test_the_prompt_demonstrates_a_line_the_parser_accepts(self):
+        """The example shipped in a shape `_SCORED` returns None for, so every
+        reply that followed it fell through to the legacy digit scrape and
+        published pool[10]."""
+        import re
+
+        from redactor import rank
+
+        examples = [ln.strip() for ln in rank.PROMPT.splitlines()
+                    if re.match(r"^\s*\d+\s*[:.)]", ln)]
+        assert examples, "the prompt no longer shows an example line"
+        for line in examples:
+            assert rank._SCORED.match(line), (
+                f"the prompt demonstrates {line!r}, which its own parser rejects")
+
+    def test_the_token_budget_follows_the_shortlist(self):
+        """One scored line per poem, so a flat 300 fitted about fifteen of
+        sixty and the rest could never win."""
+        from redactor import rank
+
+        assert rank._budget(60) >= 60 * 12
+        assert rank._budget(120) > rank._budget(60)
+        assert rank._budget(1) == 300
+
+    def test_a_tie_goes_to_the_better_weighted_poem(self):
+        """`_draw` hands the pool best-weight-first, so a plain tuple maximum
+        broke ties on the index and returned the worst of those that tied."""
+        from redactor import rank
+
+        pool = [f"poem{i}" for i in range(10)]
+        got, _ = rank._pick("1: 5 the first and best\n"
+                            "2: 3 middling\n"
+                            "8: 5 the eighth", pool)
+        assert got == "poem0", "the tie went to the later, worse-weighted poem"
+
+    def test_a_reply_that_scores_almost_nothing_is_not_a_verdict(self):
+        """One parsed line out of sixty used to be accepted as the judgement on
+        all sixty."""
+        from redactor import rank
+
+        pool = [f"poem{i}" for i in range(60)]
+        said = []
+        rank._pick("Here are my scores for the best poems.\n\n"
+                   "14: 2 flat and prosaic", pool, log=said.append)
+        assert any("ignoring" in m for m in said), said
+
+    def test_a_note_keeps_its_separator_off(self):
+        """The fixture made `.strip()` a no-op, because the regex already ate
+        every separator it was given."""
+        from redactor import rank
+
+        pool = ["a", "b"]
+        got, note = rank._pick("1: 4 - plain and good   \n2: 1 dull", pool)
+        assert got == "a"
+        assert note == "plain and good"
