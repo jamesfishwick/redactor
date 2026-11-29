@@ -130,6 +130,10 @@ class Verdict:
     """
 
     refused: bool = False
+    # A paywall or a sign-in page stood where the article should be. The
+    # read is unusable either way, but unlike a refusal this says nothing
+    # about what another reader will be handed, so the fallbacks still run.
+    walled: bool = False
     # Whether a requested section was found by name. A read that drew some
     # other section answered a different question, and a second reader's
     # answer to a different question must not win on word count.
@@ -214,7 +218,8 @@ CONSENT = (
 #
 # A gate that says only "Sign in to continue" and nothing else escapes this,
 # and does not need it: with no article text behind it the page falls under
-# `least` and is refused for thinness.
+# `least` and is dropped for thinness, which is recoverable in the way a
+# refusal is not.
 WALL = (
     "sign in to continue reading",
     "sign in to keep reading",
@@ -226,6 +231,26 @@ WALL = (
 )
 
 
+def is_wall(words) -> bool:
+    """Is this a paywall or a sign-in page standing in for the article?
+
+    Kept apart from `is_challenge` because of what the answer costs. A bot
+    challenge is a site declining automated access, so no later reader is
+    going to do better, and the measurement behind that is in `via_steel`:
+    the same interstitial came back through a residential proxy. A paywall
+    declines unpaid access, which is a different thing. Steel fetches from
+    its own machines with its own cookies and may well be handed the
+    article, so a wall here has to leave the fallbacks their turn.
+
+    Folded into `is_challenge` this cost pages outright. A twelve-word gate
+    shell was refused as the wrong page, and Steel, which had the article,
+    was never asked. The window is `is_challenge`'s, for the reason given
+    there.
+    """
+    head = " ".join(str(getattr(w, "text", w)).lower() for w in words[:80])
+    return any(phrase in head for phrase in WALL)
+
+
 def is_challenge(words, consent: bool = False) -> bool:
     """Is this the wrong page? `consent` widens it to consent-wall wording.
 
@@ -233,13 +258,16 @@ def is_challenge(words, consent: bool = False) -> bool:
     so CHALLENGE and WALL are judged on the opening words, and they have to
     be: both hold ordinary English, and a body that says "just a moment" in
     earnest should not lose its page. A consent wall sits under the site's
-    own masthead, so there is no such window to use. Measured, with the
-    window applied to all three: eighty words of filler ahead of a wall hid
-    every phrase in it.
+    own masthead, so there is no such window to use. Measured on CONSENT,
+    with the window applied to it: eighty words of filler ahead of a wall
+    hid every phrase in it.
+
+    Paywall wording is `is_wall`, not this, because what the two findings
+    cost a page is not the same.
     """
     lower = [str(getattr(w, "text", w)).lower() for w in words]
     head = " ".join(lower[:80])
-    if any(phrase in head for phrase in CHALLENGE + WALL):
+    if any(phrase in head for phrase in CHALLENGE):
         return True
     if not consent:
         return False
@@ -314,13 +342,19 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             # No guard on `kept` being empty: `is_challenge` joins to the
             # empty string and matches nothing, so a page with no words
             # comes back unrefused, which is what the fallbacks need.
-            refused = is_challenge([w["t"] for w in kept], consent=rescued)
+            text = [w["t"] for w in kept]
+            refused = is_challenge(text, consent=rescued)
+            walled = is_wall(text)
             if verdict is not None:
                 verdict.refused = refused
-            if refused or not kept:
+                verdict.walled = walled
+            if refused or walled or not kept:
                 if log:
                     log("this reads as the wrong page, so it is refused"
-                        if kept else "the page gave no usable words")
+                        if refused else
+                        "this is a wall standing in for the article, so the "
+                        "read is dropped" if walled else
+                        "the page gave no usable words")
                 browser.close()
                 return None
             # Logged after the refusal, not before it. Announcing words as
@@ -817,7 +851,8 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             # it reads the screenshot, overlay and all. Keyed to the DOM's
             # own verdict instead, a correctly filtered thin read let OCR
             # publish 400 words of the wall the DOM had just excluded.
-            if is_challenge([w.text for w in ocr], consent=True):
+            text = [w.text for w in ocr]
+            if is_challenge(text, consent=True) or is_wall(text):
                 return None
             if words is None or len(ocr) > len(words):
                 words = ocr
