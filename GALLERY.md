@@ -7,6 +7,21 @@ The agent writes this file. It was pruned once by hand, after the reader
 learned to skip page furniture: several early entries had erased a cookie
 banner or a nav bar rather than an article.
 
+## 2026-11-29-222811
+
+```
+flat-ish,
+so the chamber
+and the base "marry" nice
+That said...having some gap between
+chamber
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-222811/erasure.png)
+
+cinquain, from <https://datepsychology.com/the-most-and-least-attractive-male-hobbies/?st_source=ai_overview>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-222811)
+
+---
 ## 2026-11-29-203448
 
 ```
