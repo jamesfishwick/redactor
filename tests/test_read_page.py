@@ -951,7 +951,7 @@ class TestReadReportsItsVerdict:
         # And it does not announce them as kept on the way out. The line
         # said the words were kept unverified, and the next decision threw
         # them away.
-        assert not any("kept unverified" in m for m in said)
+        assert not any("are unverified" in m for m in said)
         assert any("the wrong page" in m for m in said)
 
     def test_a_body_the_filter_over_reached_on_is_unverified_not_refused(
@@ -963,7 +963,7 @@ class TestReadReportsItsVerdict:
         assert got is not None
         assert verdict.refused is False
         # Said only now that the words really are kept.
-        assert any("kept unverified" in m for m in said)
+        assert any("are unverified" in m for m in said)
 
 
 class TestTheChallengeListMatchesTheRealWording:
@@ -1045,3 +1045,99 @@ class TestSteelIsNotAskedToRouteAroundARefusal:
         readers["ocr"] = []
         dom.read_page("u", tmp_path / "p.png", least=120)
         assert asked == ["u"], "this is the case Steel exists for"
+
+
+# Earnest prose that the consent list matches. The furniture filter is what
+# keeps this safe, so the page has to reach `read` with its words verified.
+EARNEST_TEXT = ("The court weighed the legitimate interest of the publisher "
+                "against the reader's expectation of privacy and found for "
+                "neither side without further argument")
+EARNEST = EARNEST_TEXT.split()
+
+
+class TestTheConsentListIsKeyedToTheFilterInsideRead:
+    """Driving `read`, because the keying lives there and nothing reached it.
+
+    `TestConsentWordingOnlyCountsWhenUnverified` calls `is_challenge` beside
+    the code instead of through it, so it cannot see which argument `read`
+    passes. Measured: hard-coding `consent=True` there left all 232 tests
+    passing, while an article saying "legitimate interest" in earnest was
+    refused outright, Steel and OCR included.
+    """
+
+    def test_verified_words_are_judged_on_the_challenge_list_alone(
+            self, monkeypatch, tmp_path):
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(EARNEST, chrome=False)
+        got, verdict, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert dom.is_challenge(EARNEST, consent=True), \
+            "this page must trip the wider list, or it tests nothing"
+        assert verdict.refused is False
+        assert got is not None, "an article may say 'legitimate interest'"
+
+    def test_the_same_words_are_refused_once_the_filter_was_bypassed(
+            self, monkeypatch, tmp_path):
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(EARNEST, chrome=True)
+        got, verdict, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert verdict.refused is True
+        assert got is None
+
+
+ESSAY_TEXT = ("The whole essay turns on one question. Not whether the "
+              "machine can think, but whether you are human in any sense "
+              "the word still carries.")
+ESSAY = ESSAY_TEXT.split()
+
+
+class TestTheChallengeListStaysOffOrdinaryEnglish:
+    def test_an_essay_asking_whether_you_are_human_is_not_refused(self):
+        # The bare phrase "you are human" refused this. The cost is higher
+        # than it looks: a refusal now stops Steel and OCR as well, so the
+        # page is lost rather than read by something else. Pages about
+        # machines thinking are squarely what this project erases.
+        assert not dom.is_challenge(ESSAY)
+
+
+class TestSteelsOwnRefusalStopsTheReadersAfterIt:
+    """Steel's read is a read, and its refusal has to travel like one."""
+
+    def _run(self, monkeypatch, tmp_path, steel_refuses):
+        from redactor import source
+        shots = []
+
+        def fake_read(url, png, **kw):
+            verdict = kw.get("verdict")
+            # The local browser answers with nothing at all, which is the
+            # case Steel is reached for.
+            if kw.get("html") is not None and verdict is not None:
+                verdict.refused = steel_refuses
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        monkeypatch.setattr(dom, "via_steel", lambda url, log=None: "<html>x")
+        monkeypatch.setattr(source, "screenshot",
+                            lambda url, png, **kw: shots.append(png) or png)
+        monkeypatch.setattr(source, "page_html", lambda url: None)
+        monkeypatch.setattr(source, "from_image",
+                            lambda png, **kw: words(300, "o"))
+        said = []
+        got = dom.read_page("u", tmp_path / "p.png", least=120,
+                            log=said.append)
+        return got, shots, said
+
+    def test_a_challenge_from_steel_is_not_handed_to_ocr(
+            self, monkeypatch, tmp_path):
+        got, shots, said = self._run(monkeypatch, tmp_path, steel_refuses=True)
+        assert got is None, "OCR must not publish what Steel was refused on"
+        assert shots == [], "and must not pay for a screenshot of it first"
+        assert any("wrong page too" in m for m in said)
+
+    def test_markup_that_merely_would_not_parse_still_reaches_ocr(
+            self, monkeypatch, tmp_path):
+        # The counterpart, and why the two cannot be collapsed. Markup that
+        # will not parse is not a refusal, and OCR is what exists for it.
+        got, shots, said = self._run(monkeypatch, tmp_path,
+                                     steel_refuses=False)
+        assert got is not None and len(got[0]) == 300
+        assert shots, "OCR has to have actually run"
+        assert any("would not read" in m for m in said)

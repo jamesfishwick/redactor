@@ -142,7 +142,7 @@ Steel comes second. It is a Sprites connector, so the gateway authenticates by F
 
 OCR is last, for the page that is an image of text. It reads the screenshot, so unlike the other two it has no idea what is furniture, and everything it returns is judged against the consent-wall wording for that reason.
 
-A page that answers with a bot challenge is refused, and nothing after the DOM runs. The refusal is checked once, before either fallback, so neither of them starts: Steel is never handed the url, and OCR never screenshots the page. Measured on a Cloudflare interstitial, Steel's residential proxy returned the same interstitial, so there was nothing to gain either way, and a site declining automated access is still declining it. The distinction the whole arrangement rests on is between a page the browser _could not_ read, which is what the fallbacks exist for, and a page it read and refused, which they must not undo.
+A page that answers with a bot challenge is refused, and nothing after it runs. The DOM's refusal is checked before either fallback starts, so Steel is never handed the url and OCR never screenshots the page. A challenge that comes back through Steel is refused the same way, ahead of OCR, because Steel's read is a read and its verdict travels like one. Measured on a Cloudflare interstitial, Steel's residential proxy returned the same interstitial, so there was nothing to gain either way, and a site declining automated access is still declining it. The distinction the whole arrangement rests on is between a page the browser _could not_ read, which is what the fallbacks exist for, and a page it read and refused, which they must not undo.
 
 ## Publishing
 

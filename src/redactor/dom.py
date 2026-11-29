@@ -142,10 +142,14 @@ CHALLENGE = (
     "performing security verification",
     "checking your browser",
     "enable javascript and cookies",
-    # "you are", not "verify you are": the interstitial says
-    # "Verifying you are human", so the longer phrase matched
-    # neither that nor "verify that you are human".
-    "you are human",
+    # Three renderings rather than the bare "you are human", which is
+    # ordinary English: measured, it refused an essay whose opening asked
+    # "whether you are human in any sense the word still carries". The
+    # single phrase "verify you are human" matched none of these, which is
+    # what this list held and why a Cloudflare interstitial went through it.
+    "verifying you are human",
+    "verify you are human",
+    "verify that you are human",
     "just a moment",
     "access denied",
     "request blocked",
@@ -270,8 +274,8 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             # that did not happen.
             if rescued and log:
                 log(f"every one of {len(raw)} words matched the furniture "
-                    f"filter, so they are kept unverified; this may be a "
-                    f"consent wall rather than the page")
+                    f"filter, so the {len(kept)} kept here are unverified; "
+                    f"this may be a consent wall rather than the page")
             if log and not section and len(kept) < len(raw):
                 # Which part of a long page was drawn, so a reader can ask
                 # for a different one by name instead of guessing why the
@@ -692,11 +696,21 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             # the first read's words beside the second read's image, which is
             # the mismatch the note at the end of this function forbids.
             spare = Path(png).with_suffix(".steel.png")
+            # Steel's read gets its own verdict. Discarding it collapsed "the
+            # markup would not parse" into "the markup is a challenge page",
+            # and the second of those is a refusal: measured, a "Just a
+            # moment" interstitial from Steel was followed by a screenshot
+            # and a tesseract run of the same page.
+            by_steel = Verdict()
             again = read(url, png=spare, width=width, section=section,
-                         log=log, html=markup)
+                         log=log, html=markup, verdict=by_steel)
+            if again is None and by_steel.refused:
+                if log:
+                    log("steel returned the wrong page too, so it is refused")
+                return None
             if again is None:
                 if log:
-                    log("steel's markup would not read, or was a challenge")
+                    log("steel's markup would not read")
             elif len(again.words) <= len(words or []):
                 if log:
                     log(f"steel gave {len(again.words)} words against the "
@@ -709,9 +723,14 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
                 #
                 # Only reachable with a local title to compare against, so a
                 # page that answers this browser with nothing at all is
-                # still accepted on word count alone. Closing that needs the
-                # final url from the scrape, which the reply shape here is
-                # not known to carry: #47.
+                # still accepted on word count alone. Compared exactly, too,
+                # which costs the other way: a shell that renders a thin read
+                # under "Loading..." refuses a correct Steel read of the same
+                # article. Both are the same wrong signal. A thin local read
+                # is the only thing that reaches here, so the local title is
+                # never one worth trusting, and the fix is the scrape's final
+                # url instead: #47. OCR still follows either refusal, so a
+                # mismatch costs Steel's read rather than the page.
                 if log:
                     log(f"steel landed on {again.title!r}, not "
                         f"{got.title!r}, so its read is refused")

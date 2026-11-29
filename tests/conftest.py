@@ -6,18 +6,29 @@ Sprite. Nothing in the repo noticed. Stubbing is the fix but not the guard: a
 stub that goes missing takes the isolation with it and leaves the suite green,
 which is how that regression arrived in the first place.
 
-Two guards. One refuses a connection off this machine, the other refuses to
-spawn a program that is not on a short list. The second is what covers a
-child process, whose sockets the first cannot see at all.
+Two guards. One refuses a connection this process opens off the machine,
+the other refuses a `subprocess.Popen` spawn of a program that is not on a
+short list. The second is what covers a child process, whose sockets the
+first cannot see at all.
+
+Neither is airtight, and the limits are worth stating rather than implying.
+The socket guard does not cover `os.system` or `os.posix_spawn`, and
+`socket.getaddrinfo` is unguarded, so a name leaves the machine before the
+connect is refused. No reader in this repo takes either path. They are
+listed because a future one might, and because a guard is easier to trust
+when it says what it does not do.
 
 Taking the binaries away instead is not enough on its own: `read_page` wraps
 its OCR stage in a broad `except`, so a browser that will not launch is
 swallowed there and the test still passes. Refusing the spawn here names the
 test that tried, which a missing binary cannot do.
 
-Both are mutation-tested: dropping any one stub from the fixtures that feed
-`read_page` fails the suite with the guard's own message. That is the
-property worth having, since the stubs are what the isolation rests on.
+Mutation-tested: dropping the `via_steel`, `screenshot`, `page_html` or
+`from_image` stub from the fixtures that feed `read_page` fails the suite
+with the guard's own message. Dropping the `dom.read` stub fails on ordinary
+assertions instead, because the browser is an optional extra and the DOM
+reader returns early without it wherever it is not installed. That is the
+one of the five the guards do not speak for.
 """
 
 from __future__ import annotations
@@ -106,8 +117,12 @@ def _program(args) -> str:
 
 @pytest.fixture(autouse=True)
 def no_subprocess_readers(monkeypatch, request):
-    """Refuse an unlisted spawn, naming the test that asked for one."""
-    if request.node.get_closest_marker("allow_network"):
+    """Refuse an unlisted spawn, naming the test that asked for one.
+
+    Its own marker, not `allow_network`. Sharing one meant a test needing a
+    single request lost the spawn guard as well, without saying so.
+    """
+    if request.node.get_closest_marker("allow_subprocess"):
         return
 
     def guard(args, *rest, **kwargs):
