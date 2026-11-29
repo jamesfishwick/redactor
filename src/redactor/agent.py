@@ -61,15 +61,35 @@ def open_requests(connection: str, repo: str) -> list[Request]:
     return sorted(out, key=lambda r: r.number)
 
 
-def already_erased(connection: str, repo: str) -> set[str]:
-    """Source URLs the gallery already records, so idle mode never repeats."""
+def gallery(connection: str, repo: str) -> str:
+    """The gallery as text, for the callers that ask it what has been done."""
     page = publish._call(connection, f"repos/{repo}/contents/GALLERY.md")
     body = publish._inline_text(page)
     if body is None:
-        # Too large to inline. An empty set here would mean re-erasing every
-        # page already done, so say so rather than quietly repeating work.
+        # Too large to inline. An empty answer here would mean re-erasing
+        # every page already done, so say so rather than quietly repeating
+        # work.
         raise RuntimeError("GALLERY.md is too large to read inline")
+    return body
+
+
+def already_erased(connection: str, repo: str) -> set[str]:
+    """Source URLs the gallery already records, so idle mode never repeats."""
+    return erased_in(gallery(connection, repo))
+
+
+def erased_in(body: str) -> set[str]:
     return set(re.findall(r"from <(https?://[^>]+)>", body))
+
+
+def forms_in(body: str) -> list[str]:
+    """Forms the gallery has shown, one per entry, newest first.
+
+    Each entry closes with a line naming its form before the source, so the
+    gallery is already the record of what the ladder has reached and needs no
+    second one kept beside it.
+    """
+    return re.findall(r"^(\w[\w-]*), from <https?://", body, re.MULTILINE)
 
 
 def answer(connection: str, repo: str, number: int, body: str,
@@ -134,7 +154,8 @@ SHOT = (1100, 5000)
 
 
 def erase_page(url: str, *, out: Path, runs: int = 2,
-               shot_size: tuple[int, int] = SHOT, section: str = ""):
+               shot_size: tuple[int, int] = SHOT, section: str = "",
+               rungs: tuple[str, ...] | None = None):
     """Read the page, enumerate its erasures. Returns (words, rung, shot) or None.
 
     `MIN_WORDS` is the bar here because this path publishes unattended, so a
@@ -151,7 +172,8 @@ def erase_page(url: str, *, out: Path, runs: int = 2,
 
     # Part-of-speech pruning is not wired into the sampler, so tagging here
     # would load spaCy and change nothing. Contiguity carries the grammar.
-    rung = ladder.climb(words, max_runs=runs)
+    rung = ladder.climb(words, max_runs=runs,
+                        rungs=rungs or ladder.RUNGS)
     if rung is None:
         return None
     return words, rung, shot

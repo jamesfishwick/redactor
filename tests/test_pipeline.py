@@ -478,10 +478,32 @@ class TestCoverageAndWindow:
         assert bottom <= 4000
 
     def test_a_one_line_poem_still_gets_a_page(self):
+        """Smaller than `PAGE_LINES`, because `EMPTY_RUN` stops the growth
+        before the floor is reached. Still a page rather than a strip."""
         from redactor import render
         ws = self._words([n * 20 for n in range(40)])
         shown = sum(hi - lo + 1 for lo, hi in render.window(ws, keep=[0]))
-        assert shown >= render.PAGE_LINES
+        assert shown >= render.EMPTY_RUN + 1
+
+    def test_the_window_never_shows_a_long_empty_stretch(self):
+        """What `PAGE_LINES` alone allowed: a poem of one line dragging ten
+        empty lines either side, and a page of display type turning that into
+        2,736 pixels holding sixty of poem."""
+        from redactor import render
+        for n in (40, 200, 660):
+            ws = self._words([i * 20 for i in range(n)])
+            lines = render._bands(ws)
+            for keep in ([0], [n // 2], [0, n - 1], [n // 3, 2 * n // 3]):
+                held = {m for i in keep for m, (t, b) in enumerate(lines)
+                        if t <= ws[i].top <= b}
+                worst = run = 0
+                # Not reset between ranges: they abut in the stacked image, so
+                # the reader sees one stretch across the seam.
+                for lo, hi in render.window(ws, keep):
+                    for m in range(lo, hi + 1):
+                        run = 0 if m in held else run + 1
+                        worst = max(worst, run)
+                assert worst <= render.EMPTY_RUN, f"{n} lines, keep {keep}"
 
     def test_the_window_grows_to_a_page_on_any_arrangement(self):
         """The growth loop has no stop of its own; it relies on the union
@@ -491,7 +513,7 @@ class TestCoverageAndWindow:
             ws = self._words([i * 20 for i in range(n)])
             for keep in ([0], [n - 1], [0, n - 1], list(range(n))):
                 shown = sum(hi - lo + 1 for lo, hi in render.window(ws, keep))
-                assert shown >= min(render.PAGE_LINES, n)
+                assert shown >= min(render.EMPTY_RUN + 1, n)
 
     def test_the_window_centres_on_the_poem(self):
         from redactor import render
@@ -624,7 +646,60 @@ class TestBudgetFallthrough:
         from redactor import ladder
         body = inspect.getsource(ladder.climb)
         # the deadline is set inside the loop over rungs, not before it
-        assert body.index("for name in RUNGS") < body.index("deadline =")
+        assert body.index("for name in rungs") < body.index("deadline =")
+
+
+class TestFormVariety:
+    """The gallery held two forms out of ten, and eight were unreachable."""
+
+    def test_an_unseen_form_is_tried_before_a_seen_one(self):
+        from redactor import ladder
+        got = ladder.order(["pentameter", "ballad"])
+        assert got.index("haiku") < got.index("pentameter")
+        assert got.index("quatrain") < got.index("ballad")
+
+    def test_the_unseen_forms_keep_ladder_order_among_themselves(self):
+        """Hardest first still, so variety does not cost difficulty."""
+        from redactor import ladder
+        got = ladder.order(["pentameter"])
+        unseen = [r for r in ladder.RUNGS if r != "pentameter"]
+        assert list(got[:len(unseen)]) == unseen
+
+    def test_an_empty_gallery_climbs_the_ordinary_ladder(self):
+        from redactor import ladder
+        assert ladder.order([]) == ladder.RUNGS
+
+    def test_a_gallery_holding_everything_climbs_the_ordinary_ladder(self):
+        from redactor import ladder
+        assert ladder.order(ladder.RUNGS) == ladder.RUNGS
+
+    def test_the_form_is_read_off_the_gallery(self):
+        from redactor import agent
+        body = ('## 2026-11-28-003026\n\n```\nand shake it\n```\n\n'
+                'ballad, from <https://example.com/a>. [Full entry](x)\n\n---\n'
+                '## 2026-11-27-204249\n\n'
+                'pentameter, from <https://example.com/b>. [Full entry](y)\n')
+        assert agent.forms_in(body) == ["ballad", "pentameter"]
+        assert agent.erased_in(body) == {"https://example.com/a",
+                                         "https://example.com/b"}
+
+    def test_climb_honours_the_order_it_is_given(self):
+        """A page admitting several forms returns the one asked for first."""
+        from redactor import ladder
+        from redactor.source import Word
+        text = ("the quick brown fox jumps over a lazy dog and then the dog "
+                "wakes up to chase the cat around a tree in the yard today "
+                "before the sun goes down behind a hill of grass and stone")
+        ws = [Word(t, left=10 + 40 * i, top=0, width=30, height=12, line="L0")
+              for i, t in enumerate(text.split())]
+        hardest = ladder.climb(ws, budget_s=5.0)
+        asked = ladder.climb(ws, budget_s=5.0,
+                             rungs=("haiku", *ladder.RUNGS))
+        # Unconditional: a guard here would let the test pass on a day the
+        # fixture stopped admitting either form, which is the day it matters.
+        assert hardest is not None and asked is not None
+        assert hardest.form == "ballad", hardest.form
+        assert asked.form == "haiku", asked.form
 
 
 class TestFluidColor:
@@ -1094,8 +1169,9 @@ class TestFraming:
                                                         tmp_path):
         """What the old framing got wrong: a band cut to the glyphs.
 
-        Eight line pitches is the floor here because the window divides its
-        line budget between the two bands.
+        Three line pitches is the floor here: the window gives each band
+        `EMPTY_RUN // 2` lines on the end that faces the other, because the
+        two meet in the stacked image.
         """
         calls = self._calls(monkeypatch, tmp_path,
                             [n * 30 for n in range(200)], [0, 199], 9000)
@@ -1103,7 +1179,7 @@ class TestFraming:
             if "-crop" not in c:
                 continue
             geom = c[c.index("-crop") + 1]
-            assert int(geom.split("x")[1].split("+")[0]) >= 8 * 30
+            assert int(geom.split("x")[1].split("+")[0]) >= 3 * 30
 
     def test_the_bands_stay_in_page_coordinates(self, monkeypatch, tmp_path):
         """Both styles composite onto the page, so a band needs no shift."""

@@ -17,7 +17,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import agent, publish, rank, render
+from . import agent, ladder, publish, rank, render
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -64,11 +64,22 @@ def main(argv=None) -> int:
             print(f"{kind}: {j.url}", file=sys.stderr)
         return 0
 
+    # Forms the gallery has never shown go first. Hardest-first alone meant
+    # any page admitting a pentameter stopped there, and the six rungs below
+    # it were unreachable rather than merely unlikely.
+    try:
+        rungs = ladder.order(agent.forms_in(agent.gallery(conn, args.repo)))
+    except RuntimeError as e:
+        print(f"reading the gallery: {e}", file=sys.stderr)
+        rungs = ladder.RUNGS
+    print(f"trying forms: {', '.join(rungs[:4])}...", file=sys.stderr)
+
     got = job = None
     for candidate in jobs:
         print(f"{kind}: {candidate.url}", file=sys.stderr)
         got = agent.erase_page(candidate.url, out=args.out, runs=args.runs,
-                               section=getattr(candidate, "section", ""))
+                               section=getattr(candidate, "section", ""),
+                               rungs=rungs)
         if got is not None:
             job = candidate
             break

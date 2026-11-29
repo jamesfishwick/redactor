@@ -34,6 +34,24 @@ RUNGS: tuple[str, ...] = (
 FALLBACK_SHAPES: tuple[str, ...] = ("snowball", "abecedarian", "univocalic:a")
 
 
+def order(published, rungs: tuple[str, ...] = RUNGS) -> tuple[str, ...]:
+    """Rungs to try, the ones the gallery has never shown first.
+
+    `climb` returns the first form in its order that the page admits, and
+    hardest-first means a page admitting a pentameter never reaches the six
+    rungs below it. That is not difficulty, it is reachability: across the
+    first seven erasures published the gallery held two forms out of ten, and
+    the six easier ones could only have appeared on a page that admitted
+    nothing above them.
+
+    Unseen forms go first, in ladder order, so a hard form is still preferred
+    among them and the gallery fills out instead of repeating itself.
+    """
+    seen = set(published)
+    return (tuple(r for r in rungs if r not in seen)
+            + tuple(r for r in rungs if r in seen))
+
+
 def _distinct(candidate, words, scheme: str) -> bool:
     """Do the lines sharing a scheme letter end on different words?
 
@@ -124,8 +142,12 @@ def _draw(space, words, *, patterns, scheme, sample, max_draws, deadline,
 
 def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
           rhyme_tries: int = 25, budget_s: float = 90.0,
-          rng=None) -> Rung | None:
-    """Return the hardest form this page admits, with candidates to choose from.
+          rng=None, rungs: tuple[str, ...] = RUNGS) -> Rung | None:
+    """Return the first form in `rungs` this page admits, with candidates.
+
+    `rungs` defaults to hardest first, which answers "what is the most this
+    page can do". A caller wanting the gallery to hold more than its two
+    commonest forms passes `order(published)` instead.
 
     The candidates are drawn uniformly from the whole space rather than taken
     from the front of an enumeration. A short form is only good when the choice
@@ -142,7 +164,7 @@ def climb(words, *, max_runs=2, want=1, sample=60, max_draws=40000,
     easier form.
     """
     classes = None
-    for name in RUNGS:
+    for name in rungs:
         deadline = time.monotonic() + budget_s
         meter = METERS.get(name)
         scheme = SCHEMES.get(name)

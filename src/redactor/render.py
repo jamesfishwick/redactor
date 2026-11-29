@@ -82,6 +82,18 @@ page somebody went at with a brush."""
 CONTEXT_LINES = 3
 """Lines kept either side of each surviving line before the window grows."""
 
+EMPTY_RUN = 6
+"""Most consecutive shown lines allowed to hold nothing of the poem.
+
+`PAGE_LINES` stops a render being a strip and says nothing about what fills
+it, so a poem of one line grew ten empty lines either side and a page of
+display type turned that into 2,736 pixels holding sixty of poem. Six is what
+a ballad on a page of body type came to on its own, which read as a page
+somebody had been at rather than a poem adrift in covering.
+
+Interior gaps need no bound: `_merge` only joins runs within `CONTEXT_LINES`
+of each other, so a gap inside a run cannot exceed twice that."""
+
 BASELINE_TEXT = 12.0
 """Median word height, in pixels, of body type in a screenshot taken at one
 device pixel per CSS pixel.
@@ -169,7 +181,8 @@ def _merge(ranges: list[list[int]]) -> list[list[int]]:
 
 
 def window(words, keep: list[int], page_lines: int = PAGE_LINES,
-           context: int = CONTEXT_LINES) -> list[list[int]]:
+           context: int = CONTEXT_LINES,
+           empty_run: int = EMPTY_RUN) -> list[list[int]]:
     """Which lines of the covered page the finished image shows.
 
     Returned as inclusive index ranges into `_bands(words)`.
@@ -182,6 +195,11 @@ def window(words, keep: list[int], page_lines: int = PAGE_LINES,
     gets `context` lines either side, the runs grow together until the image
     holds `page_lines` of type, and whatever gaps survive that are closed by
     stacking the runs.
+
+    `page_lines` is what the growth reaches for and `empty_run` is what stops
+    it, so a poem too thin to fill a page gets a smaller one rather than a
+    page of covering. A run reaching the cap at both ends stops short of the
+    floor, which is the case the loop has to be able to leave.
     """
     lines = _bands(words)
     if not lines:
@@ -195,12 +213,28 @@ def window(words, keep: list[int], page_lines: int = PAGE_LINES,
     last = len(lines) - 1
     ranges = _merge([[max(0, n - context), min(last, n + context)] for n in at])
     budget = min(page_lines, len(lines))
-    # The budget is the only stop. A pass that widens nothing has to mean the
-    # ranges already span the page, where the sum has reached `len(lines)` and
-    # the budget can be no larger than that, so the loop has already ended.
     while sum(hi - lo + 1 for lo, hi in ranges) < budget:
-        for r in ranges:
-            r[0], r[1] = max(0, r[0] - 1), min(last, r[1] + 1)
+        widened = False
+        for i, r in enumerate(ranges):
+            held = [n for n in at if r[0] <= n <= r[1]]
+            if not held:
+                continue
+            # An end facing another run gets half the allowance, because the
+            # two meet in the stacked image and the reader sees one stretch.
+            # An end facing the edge of the image is margin, and keeps it all.
+            low = empty_run // 2 if i else empty_run
+            high = empty_run // 2 if i < len(ranges) - 1 else empty_run
+            if r[0] > 0 and held[0] - r[0] < low:
+                r[0] -= 1
+                widened = True
+            if r[1] < last and r[1] - held[-1] < high:
+                r[1] += 1
+                widened = True
+        # Either the page ran out or every end sits `empty_run` past the last
+        # line holding anything. Both mean the budget is out of reach, and
+        # without this the loop would spin on ranges it may no longer widen.
+        if not widened:
+            break
         ranges = _merge(ranges)
     return ranges
 
