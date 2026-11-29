@@ -48,7 +48,18 @@ def arbitrary(candidates, seed: int | None = None):
 
 def discover(provider: str = "openrouter") -> str | None:
     """Ask the gateway which connectors this Sprite can reach."""
-    override = os.environ.get("REDACTOR_CONNECTION")
+    # Scoped to the provider asked for. The bare name returned the same id
+    # whatever was wanted, which was harmless while openrouter was the only
+    # caller and wrong the moment a second provider asked: a run that pinned
+    # the GitHub connection would have sent its scrape there.
+    override = os.environ.get(f"REDACTOR_{provider.upper()}_CONNECTION")
+    if not override and provider == "github":
+        # `bin/poll` defaults this to a GitHub connection id and passes it on
+        # as `--connection`, so github is the one provider whose legacy value
+        # is right. Honouring it for openrouter sent ranking traffic to
+        # `/openrouter/<github-id>/`, the misroute this scoping exists to
+        # stop.
+        override = os.environ.get("REDACTOR_CONNECTION")
     if override:
         return override
     try:
@@ -74,8 +85,20 @@ def _why(err) -> str:
         payload = json.loads(err.read().decode())
     except (ValueError, OSError):
         return str(getattr(err, "reason", "")) or "no reason given"
-    message = (payload.get("error") or {}).get("message")
-    return message or str(payload)[:300]
+    # The gateway answers 401 with `{"error": "authentication failed"}`, a
+    # string, so assuming an object here raised AttributeError from inside an
+    # `except HTTPError` and killed the run that was trying to report the
+    # refusal. Both shapes are real.
+    # The payload itself may be a bare string, null or a list. Guarding only
+    # what sits under "error" left the same AttributeError on the same path,
+    # which is a reporting path: it fires from inside `except HTTPError` and
+    # nothing upstream wraps it.
+    if not isinstance(payload, dict):
+        return str(payload)[:300]
+    reason = payload.get("error")
+    if isinstance(reason, dict):
+        reason = reason.get("message")
+    return reason if isinstance(reason, str) and reason else str(payload)[:300]
 
 
 def by_gateway(candidates, words, url: str, connection: str | None = None,

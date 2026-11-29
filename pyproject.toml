@@ -31,6 +31,12 @@ redactor-agent = "redactor.run:main"
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.14"]
 
+[tool.pytest.ini_options]
+markers = [
+    "allow_network: this test has to reach the network, and says why",
+    "allow_subprocess: this test has to spawn a program, and says why",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
