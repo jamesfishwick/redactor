@@ -816,6 +816,12 @@ class TestErasePixels:
     def live_rows(self, png, h=12):
         """Row bands whose spread still reads as ink on paper.
 
+        Only good for showing that a fixture is a page of type. It cannot
+        judge a finished render any more: the fluid goes on in strokes now,
+        and a stroke has two edges against bare paper, so a band carrying
+        nothing but correction fluid reads as high-spread. A render is
+        judged by `survivors`, which asks the question directly.
+
         Cropped to tiles in one call, because `-format` over the resulting
         sequence prints a line per tile. A call per band put four minutes on
         the suite.
@@ -827,6 +833,28 @@ class TestErasePixels:
              "-colorspace", "Gray", "-format", "%[fx:standard_deviation]\n",
              "info:"], capture_output=True, text=True, check=True).stdout
         return sum(1 for line in spread.split() if float(line) > 0.15)
+
+    def survivors(self, monkeypatch, png, ws, keep, dest, style):
+        """Erased words still legible in the render, by their own boxes.
+
+        Framing is turned off so the words keep the coordinates they were
+        measured at. Asking per box rather than per row is what makes one
+        question answerable for both styles: an opaque bar and a stroke of
+        fluid destroy the same thing, the difference between a word's ink
+        and the paper under it.
+        """
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        out = render.erase(png, ws, keep, dest, style=style, seed=1)
+        left = []
+        for i, word in enumerate(ws):
+            if i in keep:
+                continue
+            box = (word.left, word.top,
+                   word.left + word.width, word.top + word.height)
+            if self.contrast(out, box, around=0) > 0.06:
+                left.append(word.text)
+        return out, left
 
     def chip_bands(self, ws, keep, h=12):
         """Row bands the restored run can light on its own.
@@ -842,21 +870,98 @@ class TestErasePixels:
         return (bottom - top) // h + 2
 
     @pytest.mark.parametrize("style", ["black", "whiteout"])
-    def test_a_poem_on_one_line_still_covers_the_rest(self, tmp_path, style):
+    def test_a_poem_on_one_line_still_covers_the_rest(self, tmp_path, style,
+                                                      monkeypatch):
         """Coverage narrowed to the poem's lines left the others readable.
 
-        Measured against the code before the fix: all 24 row bands of this
-        page still read as type, in both styles. The poem keeps one.
+        Measured against the code before that fix: every other line of this
+        page survived, in both styles. The poem keeps one.
         """
         png, ws, _ = self.lines_page(tmp_path)
         assert self.live_rows(png) > 20, "fixture is not a page of type"
-        dest = render.erase(png, ws, [1], tmp_path / f"lines_{style}.png",
-                            style=style, seed=1)
-        assert self.live_rows(dest) <= self.chip_bands(ws, [1]), \
-            "a line the poem dropped survived"
+        out, left = self.survivors(monkeypatch, png, ws, [1],
+                                   tmp_path / f"lines_{style}.png", style)
+        assert left == [], f"lines the poem dropped survived: {left}"
+        assert self.contrast(out, (40, 38, 240, 50)) > 0.15, "kept line lost"
+
+    def illustrated(self, tmp_path):
+        """A page of type with a picture pasted into the middle of it.
+
+        The picture carries no word box, which is what makes it a picture as
+        far as this module is concerned.
+        """
+        png = tmp_path / "illustrated.png"
+        pitch, h, art = 18, 12, (260, 40, 380, 200)
+        draw = []
+        words = []
+        for i in range(16):
+            y = 20 + i * pitch
+            draw += ["-draw", f"rectangle 40,{y} 240,{y + h}"]
+            words.append(Word(f"w{i}", left=40, top=y, width=200, height=h,
+                              line=f"L{i}"))
+        subprocess.run(["magick", "-size", f"420x{20 + 16 * pitch + 20}",
+                        "xc:#edd4bc", "-fill", "#2a2018", *draw,
+                        "-fill", "#8c2f39",
+                        "-draw", "rectangle {},{} {},{}".format(*art),
+                        str(png)], check=True)
+        return png, words, art
+
+    def test_a_picture_is_not_painted_over(self, tmp_path, monkeypatch):
+        """Fluid goes where a word was, and nowhere else.
+
+        The column used to be covered in one pass, so anything sharing it
+        came out white: figures, rules, interface. In the book the fluid
+        goes around the pasted plates. Measured here on the picture's own
+        pixels, which must come through the render untouched.
+        """
+        png, ws, art = self.illustrated(tmp_path)
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        out = render.erase(png, ws, [3], tmp_path / "art.png",
+                           style="whiteout", seed=1)
+        inside = (f"{art[2] - art[0] - 8}x{art[3] - art[1] - 8}"
+                  f"+{art[0] + 4}+{art[1] + 4}")
+        before, after = (subprocess.run(
+            ["magick", str(f), "-crop", inside, "+repage",
+             "-format", "%[fx:mean.r] %[fx:mean.g] %[fx:mean.b]", "info:"],
+            capture_output=True, text=True, check=True).stdout.split()
+            for f in (png, out))
+        drift = max(abs(float(a) - float(b)) for a, b in zip(before, after, strict=True))
+        assert drift < 0.01, f"the picture was painted over: {before} -> {after}"
+
+    def test_two_covered_lines_keep_the_paper_between_them(self, tmp_path,
+                                                           monkeypatch):
+        """Strokes, not a slab. The gap between two lines stays paper.
+
+        This is the whole difference between brushing a page and filling a
+        rectangle. With the column covered in one pass there was no gap to
+        measure, and the page read as a blank panel.
+        """
+        png, ws, _ = self.lines_page(tmp_path, n=6, pitch=18, h=12)
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        out = render.erase(png, ws, [0], tmp_path / "gap.png",
+                           style="whiteout", seed=1)
+        # The middle row of the leading between the covered words on lines 2
+        # and 3. One row, because that is what a tight page leaves: the
+        # fixture sets 12px type on an 18px pitch, and the stroke is allowed
+        # a quarter of the remainder at each end.
+        gap = subprocess.run(
+            ["magick", str(out), "-crop", "200x1+40+53", "+repage",
+             "-format", "%[fx:mean.r] %[fx:mean.g] %[fx:mean.b]", "info:"],
+            capture_output=True, text=True, check=True).stdout.split()
+        paper = subprocess.run(
+            ["magick", str(out), "-crop", "20x1+300+53", "+repage",
+             "-format", "%[fx:mean.r] %[fx:mean.g] %[fx:mean.b]", "info:"],
+            capture_output=True, text=True, check=True).stdout.split()
+        drift = max(abs(float(a) - float(b))
+                    for a, b in zip(gap, paper, strict=True))
+        assert drift < 0.05, \
+            f"the gap between two strokes was painted: {gap} vs paper {paper}"
 
     @pytest.mark.parametrize("style", ["black", "whiteout"])
-    def test_the_band_covers_everything_the_crop_shows(self, tmp_path, style):
+    def test_the_band_covers_everything_the_crop_shows(self, tmp_path, style,
+                                                       monkeypatch):
         """A page longer than the window, so the covered band is a strip.
 
         The fixture above holds exactly `PAGE_LINES`, so its window is the
@@ -868,10 +973,9 @@ class TestErasePixels:
         band = render.covered(render._bands(ws), render.window(ws, [16]),
                               height, render.text_unit(ws))
         assert band != (0, height), "fixture stopped clamping the band"
-        dest = render.erase(png, ws, [16], tmp_path / f"band_{style}.png",
-                            style=style, seed=1)
-        assert self.live_rows(dest) <= self.chip_bands(ws, [16]), \
-            "the band fell short of the crop"
+        _, left = self.survivors(monkeypatch, png, ws, [16],
+                                  tmp_path / f"band_{style}.png", style)
+        assert left == [], f"the band fell short: {left} survived"
 
     @pytest.mark.parametrize("style", ["black", "whiteout"])
     def test_the_erased_word_goes_and_the_kept_word_stays(self, tmp_path, style):
