@@ -2136,19 +2136,33 @@ class TestDocstringFiguresReproduce:
             ))
         return out
 
-    @staticmethod
-    def _disagreements(pairs):
+    TOLERANCE = 1e-9
+    """What counts as a tie. Not exact equality.
+
+    Counting a tie as a disagreement put the across-count percentage on the
+    wrong side of a float: 7.09 on CPython 3.13 and 6.98 on 3.11, because
+    11,035 pairs sit at a geometric tie and the comparison flipped with the
+    last bit. A figure that moves with the interpreter is no more recheckable
+    than one with no conditions at all.
+    """
+
+    @classmethod
+    def _tie(cls, a, b):
+        return abs(a - b) <= cls.TOLERANCE * max(abs(a), abs(b), 1e-300)
+
+    @classmethod
+    def _disagreements(cls, pairs):
         """The convention, in code so it cannot be left unstated.
 
-        A pair counts only where the two products differ strictly, since
-        nothing can disagree about equal things. A disagreement is any pair the
-        candidate score fails to order the same strict way, which counts a tie
-        in the candidate score against it. Other conventions move the
-        arithmetic figure between 3,022 and 3,574.
+        A pair is compared only where the products differ and neither candidate
+        score ties, since nothing can disagree about equal things and a tie
+        carries no order to disagree with.
         """
         total = arith = geo = 0
         for (_, p1, a1, g1), (_, p2, a2, g2) in pairs:
-            if p1 == p2:
+            if cls._tie(p1, p2):
+                continue
+            if cls._tie(a1, a2) or cls._tie(g1, g2):
                 continue
             total += 1
             arith += (a1 > a2) != (p1 > p2)
@@ -2169,14 +2183,14 @@ class TestDocstringFiguresReproduce:
         within = itertools.chain.from_iterable(
             itertools.combinations(v, 2) for v in by_length.values())
         total, arith, geo = self._disagreements(within)
-        assert (total, geo, arith) == (231252, 0, 3216), (total, geo, arith)
+        assert (total, geo, arith) == (230700, 0, 3022), (total, geo, arith)
 
         all_total, all_arith, all_geo = self._disagreements(
             itertools.combinations(rows, 2))
-        assert all_total == 1079523, all_total
+        assert all_total == 1062499, all_total
         pct = round(100 * all_geo / all_total, 2)
-        assert pct == 7.09, pct
-        assert round(100 * all_arith / all_total, 2) == 8.83
+        assert pct == 6.43, pct
+        assert round(100 * all_arith / all_total, 2) == 8.01
 
         # And read the figures back out of the docstring itself. Asserting the
         # computation alone left the prose free to drift from it: changing the

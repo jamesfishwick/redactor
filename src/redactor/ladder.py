@@ -119,23 +119,24 @@ def _mean_weight(space, c) -> float:
     it reproduces the table's order exactly, and an arithmetic mean does not.
     Over the 1,521 lune erasures of the 43-word Moby fixture at max_runs=2,
     comparing only within one kept-word count, the geometric mean disagrees
-    with the product on 0 of 231,252 pairs and the arithmetic mean on 3,216.
+    with the product on 0 of 230,700 pairs and the arithmetic mean on 3,022.
     An arithmetic mean is also blind to a single very bad word, which is the
     case the weighting exists to catch.
 
     Those counts need their convention stated or they cannot be rechecked. A
-    pair counts only where the two products differ strictly, and a disagreement
-    is any pair the candidate score fails to order the same strict way, so a
-    tie in the candidate score counts against it. Under other conventions the
-    arithmetic figure lands anywhere from 3,022 to 3,574.
+    pair is compared only where the products differ and neither candidate score
+    ties, both judged at a relative tolerance of 1e-9. Counting a tie as a
+    disagreement instead left the figure riding on which side of equality a
+    float landed, and the across-count percentage below then measured 7.09 on
+    CPython 3.13 and 6.98 on 3.11.
     `test_the_pair_counts_in_this_docstring_reproduce` computes all of it.
 
     Across different kept-word counts the geometric mean departs from the table
-    deliberately, on 7.09% of 1,079,523 comparable pairs. A product over
-    weights in (0, 1] shrinks with every word kept, so the table prefers
-    shorter poems and the division takes that back out. Forms never meet here,
-    since `climb` returns at the first rung that yields and every candidate in
-    a pool shares one form.
+    deliberately, on 6.43% of 1,062,499 compared pairs. A product over weights
+    in (0, 1] shrinks with every word kept, so the table prefers shorter poems
+    and the division takes that back out. Forms never meet here, since `climb`
+    returns at the first rung that yields and every candidate in a pool shares
+    one form.
     """
     w = space.weights
     if not w:
