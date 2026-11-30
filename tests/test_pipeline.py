@@ -220,7 +220,11 @@ class TestLadder:
         assert RUNGS[0] == "quatrain"
         assert RUNGS.index("couplet") < RUNGS.index("ballad")
         assert RUNGS.index("ballad") < RUNGS.index("pentameter")
-        assert RUNGS.index("pentameter") < RUNGS.index("haiku")
+        # And a one-line form comes last whatever its metre, which is why
+        # `haiku` now outranks `pentameter` where it used to sit below it.
+        # `TestTheLadderPrefersLength` owns that contract and the measured
+        # page behind it.
+        assert RUNGS.index("haiku") < RUNGS.index("pentameter")
 
     def test_climb_prefers_a_metrical_form_when_one_fits(self):
         from redactor import ladder
@@ -2085,6 +2089,93 @@ class TestWeightedDrawIsProportional:
         assert seen, "the descent never asked for a keep factor"
 
 
+class TestWeightingStandsDown:
+    """A space no bigger than the ask draws uniformly."""
+
+    def _page(self, n=20):
+        from redactor.source import Word
+        return [Word(t) for t in MOBY[:n]]
+
+    def test_a_thin_space_is_drawn_uniformly(self):
+        """The guard the ballad regression bought.
+
+        Weighting a fourteen-poem rung returned the same poem until the rung
+        gave up and the page published nothing. Deleting the guard passed all
+        192 tests before this existed.
+        """
+        import random
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        w = weigh.weights(words)
+        form = FORMS["lune"]
+        n = Space(words, form, max_runs=2).count()
+        # An ask this space cannot afford to concentrate on.
+        ask = n
+        heavy = Space(words, form, max_runs=2, weights=w, ask=ask)
+        assert not heavy._draws_weighted(), (
+            f"a space of {n} draws weighted against an ask of {ask}")
+        plain = Space(words, form, max_runs=2)
+        a = [c.lines for c in plain.sample(40, random.Random(3))]
+        b = [c.lines for c in heavy.sample(40, random.Random(3))]
+        assert a == b, "the stood-down draw differs from the unweighted one"
+
+    def test_a_space_well_clear_of_the_ask_is_weighted(self):
+        """The other side of the boundary.
+
+        Keying this on the batch size instead of the ask made it true by
+        construction for every space between the ask and ten times it, so
+        weighting was inert across that whole band and nothing said so.
+        """
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page(43)
+        w = weigh.weights(words)
+        space = Space(words, FORMS["lune"], max_runs=2, weights=w, ask=60)
+        assert space.count() >= 60 * space.WEIGHT_RATIO
+        assert space._draws_weighted()
+
+    def test_the_decision_does_not_move_with_the_batch_size(self):
+        """One rung's pool must not mix two distributions.
+
+        The metered path shrinks its batch as the budget is spent, so a guard
+        reading the batch size flipped partway through a single call.
+        """
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page(43)
+        w = weigh.weights(words)
+        space = Space(words, FORMS["lune"], max_runs=2, weights=w, ask=60)
+        first = space._draws_weighted()
+        for k in (5, 60, 120, 600, 6000):
+            space.sample(min(k, 3), __import__("random").Random(1))
+            assert space._draws_weighted() == first, (
+                f"the table in use changed when the batch was {k}")
+
+    def test_the_count_stays_exact_and_the_int_table_is_released(self):
+        """The gallery prints this number, so weighting must not touch it."""
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page(43)
+        w = weigh.weights(words)
+        form = FORMS["lune"]
+        exact = Space(words, form, max_runs=2).count()
+        space = Space(words, form, max_runs=2, weights=w, ask=1)
+        space.sample(5, __import__("random").Random(1))
+        assert space.count() == exact
+        assert isinstance(space.count(), int)
+        assert space._table is None, "the integer table is still resident"
+
+
 class TestRarityDiscriminates:
     """The rarity signal has to separate the words the sampler chooses between."""
 
@@ -2231,3 +2322,70 @@ class TestTheConstraintsTheCodeArguesFor:
         one = [Word("a", left=10, top=10, width=30, height=12, line="P-10"),
                Word("b", left=45, top=10, width=30, height=12, line="P-10")]
         assert render._runs([0, 1], one) == [[0, 1]]
+
+
+class TestTheLadderPrefersLength:
+    """A one-line form must not sit above a five-line one.
+
+    Ordering by difficulty alone put the two shortest forms in the set at
+    rungs four and five. One BBC article of 193 words admitted 22 tankas, 991
+    cinquains and 1,884 fibs, and the climb returned an eight-syllable
+    tetrameter, because `climb` takes the first rung that yields and
+    `tetrameter` was three rungs above `tanka`.
+    """
+
+    def test_no_single_line_form_outranks_a_multi_line_one(self):
+        from redactor import ladder
+        from redactor.prosody import FORMS
+
+        for i, short in enumerate(ladder.RUNGS):
+            if len(FORMS[short]) > 1:
+                continue
+            for longer in ladder.RUNGS[i + 1:]:
+                assert len(FORMS[longer]) == 1, (
+                    f"{short!r} is one line and sits above {longer!r}, which "
+                    f"is {len(FORMS[longer])}")
+
+    def test_the_rhymed_forms_still_come_first(self):
+        """Length is weighed against formality, not instead of it. A rhymed
+        form fixes syllables, stress and the last word of a line, and that is
+        what makes its output inherit the page's grammar."""
+        from redactor import ladder
+        from redactor.prosody import SCHEMES
+
+        rhymed = [n for n in ladder.RUNGS if n in SCHEMES]
+        assert rhymed, "no rhymed form in the ladder"
+        assert list(ladder.RUNGS[:len(rhymed)]) == rhymed, ladder.RUNGS
+
+    def test_the_longest_form_outranks_every_shorter_syllabic_one(self):
+        from redactor import ladder
+        from redactor.prosody import FORMS, METERS, SCHEMES
+
+        syllabic = [n for n in ladder.RUNGS
+                    if n not in SCHEMES and n not in METERS]
+        lengths = [sum(FORMS[n]) for n in syllabic]
+        assert lengths == sorted(lengths, reverse=True), list(zip(syllabic, lengths, strict=True))
+
+    def test_order_keeps_the_preference_among_unseen_forms(self):
+        """`order` puts what the gallery has never shown first, and this
+        ordering has to survive inside that group."""
+        from redactor import ladder
+        from redactor.prosody import FORMS
+
+        shown = ["ballad", "pentameter"]
+        got = ladder.order(shown)
+        unseen = [n for n in got if n not in shown]
+        assert got[:len(unseen)] == tuple(unseen), got
+        # tanka is the longest thing a thin page can reach once the rhymed
+        # pair fails, so it must precede both one-line forms here.
+        assert unseen.index("tanka") < unseen.index("tetrameter")
+        assert len(FORMS["tanka"]) > len(FORMS["tetrameter"])
+
+
+class TestAnEmptyPageStillReturnsNothing:
+    def test_climb_on_no_words_returns_none(self):
+        """`not any([])` is True, so the all-zero guard fired on an empty page
+        and `climb([])` raised where the base branch returned None."""
+        from redactor import ladder
+
+        assert ladder.climb([], max_runs=2, budget_s=1.0) is None
