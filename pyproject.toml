@@ -6,6 +6,13 @@ requires-python = ">=3.11"
 dependencies = [
     "pronouncing>=0.2.0",
     "requests>=2.31",
+    # Reads the capture's size and mixes the paper colour out of it. A
+    # dependency rather than an extra because every render path measures
+    # the page before it draws, so a missing wheel would not degrade the
+    # renderer, it would stop it. It replaced three `magick` shell-outs
+    # that no CI image carries, which is what kept the renderer's pixel
+    # assertions from ever running there.
+    "pillow>=10.0",
 ]
 
 [project.optional-dependencies]

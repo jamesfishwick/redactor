@@ -2932,6 +2932,7 @@ name = "redactor"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "pillow" },
     { name = "pronouncing" },
     { name = "requests" },
 ]
@@ -2959,6 +2960,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", marker = "extra == 'llm'", specifier = ">=0.40" },
+    { name = "pillow", specifier = ">=10.0" },
     { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.40" },
     { name = "pronouncing", specifier = ">=0.2.0" },
     { name = "prosodic", marker = "extra == 'meter'", specifier = ">=3.6" },

@@ -1504,15 +1504,20 @@ class TestTheMarksLeaveTheRestAlone:
                 f"{style} changed {differing} pixels of the kept word {w.text!r}"
 
 
-@needs_magick
 class TestAnUnreadablePageIsNotAnEmptyOne:
-    """`identify` failing must not look like a page with nothing to cover.
+    """Failing to measure the page must not look like a page with nothing
+    to cover.
 
     It answered (0, 0), which reads downstream as a band of no rows: no
     word fell inside it, no stroke was drawn, and the caller copied the
     original page out as the finished erasure. Measured byte-identical to
     the input in both styles, exit status zero, nothing logged, and the
     agent publishes whatever `erase` hands back.
+
+    Ungated at the class, because the two measurement tests now read a
+    header instead of shelling a binary and they are the ones guarding
+    the (0, 0) regression. The third still draws its fixture with
+    ImageMagick and carries the mark itself.
     """
 
     def test_page_size_raises_on_something_that_is_not_an_image(self,
@@ -1528,6 +1533,7 @@ class TestAnUnreadablePageIsNotAnEmptyOne:
         with pytest.raises(RuntimeError):
             render.page_height(junk)
 
+    @needs_magick
     def test_erase_refuses_rather_than_copying_the_page(self, tmp_path,
                                                         monkeypatch):
         png = tmp_path / "page.png"
@@ -1542,6 +1548,106 @@ class TestAnUnreadablePageIsNotAnEmptyOne:
                                 RuntimeError("identify failed")))
         with pytest.raises(RuntimeError):
             render.erase(png, ws, [0], tmp_path / "out.png", style="whiteout")
+
+
+class TestThePaperColorSurvivesTheEdgeOfThePage:
+    """A sample box reaching past the capture must read paper, not pad.
+
+    The shell-out clamped the crop to the image and got this for free.
+    `Image.crop` instead pads the missing region with zeroes, and on a
+    light page that pad takes the mode outright, so the answer flips from
+    the paper's colour to black. `fluid_color` mixes the stroke from this
+    one value, so the whole render would have come back painted in
+    black-derived fluid with nothing raised and every other test green.
+
+    Measured across the five sample pages in `docs/`: seven of ten boxes
+    straddling an edge answered (0, 0, 0) unclamped.
+    """
+
+    def _page(self, tmp_path, color=(237, 212, 188)):
+        from PIL import Image
+
+        png = tmp_path / "page.png"
+        Image.new("RGB", (60, 40), color).save(png)
+        return png
+
+    def test_a_box_past_the_right_and_bottom_reads_the_paper(self, tmp_path):
+        from redactor import render
+
+        png = self._page(tmp_path)
+        # Starts inside the page and runs well past two of its edges. A
+        # failure here is the pad winning the mode, which shows up as a
+        # colour the page does not contain.
+        got = render.page_background(png, (50, 30, 400, 300))
+        assert got == (237, 212, 188), got
+
+    def test_a_box_wholly_outside_the_page_does_not_invent_a_color(self,
+                                                                  tmp_path):
+        from redactor import render
+
+        png = self._page(tmp_path)
+        # Clamps to an empty crop. White is the documented answer for
+        # having nothing to sample, and it must not be black, which would
+        # be read as a dark page and mix a dark fluid.
+        assert render.page_background(png, (200, 200, 300, 300)) \
+            == (255, 255, 255)
+
+    def test_a_negative_origin_is_clamped_rather_than_wrapped(self, tmp_path):
+        from redactor import render
+
+        png = self._page(tmp_path)
+        assert render.page_background(png, (-50, -50, 30, 20)) \
+            == (237, 212, 188)
+
+
+class TestTheModeBreaksTiesTheWayTheHistogramDid:
+    """Two colours tied at the mode must resolve to the lower RGB triple.
+
+    The histogram this replaced sorted by colour ascending and the reader
+    kept the first row holding the maximum, so the lowest triple won. The
+    ordering is lexicographic on (r, g, b) and not by luminance, measured
+    by handing ImageMagick a tie between (10,250,250) and the darker
+    (200,0,0): it listed the brighter one first.
+
+    Without a test the convention lives only in a comment, and a tie is
+    the one case where two correct-looking implementations disagree.
+    """
+
+    def _tie(self, tmp_path, a, b):
+        from PIL import Image
+
+        png = tmp_path / "tie.png"
+        im = Image.new("RGB", (2, 2))
+        im.putpixel((0, 0), a)
+        im.putpixel((1, 0), a)
+        im.putpixel((0, 1), b)
+        im.putpixel((1, 1), b)
+        im.save(png)
+        return png
+
+    def test_the_lower_triple_wins_whichever_order_the_pixels_sit_in(
+            self, tmp_path):
+        from redactor import render
+
+        lo, hi = (10, 20, 30), (200, 210, 220)
+        # Both orderings, because pixel order is what a scan-order
+        # implementation would break the tie on.
+        first = render.page_background(self._tie(tmp_path, lo, hi),
+                                       (0, 0, 2, 2))
+        second = render.page_background(self._tie(tmp_path, hi, lo),
+                                        (0, 0, 2, 2))
+        assert first == second == lo, (first, second)
+
+    def test_the_order_is_lexicographic_and_not_by_luminance(self, tmp_path):
+        from redactor import render
+
+        bright_but_low = (10, 250, 250)
+        dark_but_high = (200, 0, 0)
+        png = self._tie(tmp_path, dark_but_high, bright_but_low)
+        # Luminance would pick the dark red. A failure here means the tie
+        # is being broken on brightness, which is not what the histogram
+        # did.
+        assert render.page_background(png, (0, 0, 2, 2)) == bright_but_low
 
 
 @needs_magick

@@ -29,11 +29,12 @@ from __future__ import annotations
 import colorsys
 import itertools
 import random
-import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
+from PIL import Image
 
 from redactor import overlay
 
@@ -340,20 +341,17 @@ def covered(lines, ranges, limit: int, unit: float) -> tuple[int, int]:
             min(limit, spans[-1][0] + spans[-1][1] + reach))
 
 
-def page_height(png: Path, magick: str = "magick") -> int:
+def page_height(png: Path) -> int:
     """The capture's height. Raises when the file will not identify.
 
     Zero was the old answer and it is not inert: `covered` reads it as a
     page with no rows, drops every band, and the caller then writes the
     original page out as the finished erasure.
     """
-    return page_size(png, magick)[1]
+    return page_size(png)[1]
 
 
-_HIST = re.compile(r"^\s*(\d+):\s*\((\d+),(\d+),(\d+)")
-
-
-def page_background(png: Path, box, magick: str = "magick") -> tuple[int, int, int]:
+def page_background(png: Path, box) -> tuple[int, int, int]:
     """The paper color, taken as the most common pixel in the text column.
 
     Type covers a small share of a column's area even on a dense page, so the
@@ -361,17 +359,30 @@ def page_background(png: Path, box, magick: str = "magick") -> tuple[int, int, i
     text about to be erased.
     """
     x0, y0, x1, y1 = box
-    out = subprocess.run(
-        [magick, str(png), "-crop", f"{x1 - x0}x{y1 - y0}+{x0}+{y0}", "+repage",
-         "-depth", "8", "-format", "%c", "histogram:info:-"],
-        capture_output=True, text=True, check=True).stdout
-    best, top = (255, 255, 255), -1
-    for line in out.splitlines():
-        m = _HIST.match(line)
-        if m and int(m.group(1)) > top:
-            top = int(m.group(1))
-            best = (int(m.group(2)), int(m.group(3)), int(m.group(4)))
-    return best
+    with Image.open(png) as im:
+        w, h = im.size
+        # Clamped to the image, which the shell-out got for free. `crop`
+        # pads a box reaching past an edge with zeroes instead of refusing
+        # it, and on a light page that pad wins the mode outright: across
+        # the five sample pages, seven of ten boxes straddling an edge
+        # answered (0, 0, 0) unclamped against the paper's real colour
+        # clamped. `fluid_color` mixes the stroke from this, so a run would
+        # have painted the whole page in black-derived fluid.
+        x0, y0 = max(0, min(x0, w)), max(0, min(y0, h))
+        x1, y1 = max(x0, min(x1, w)), max(y0, min(y1, h))
+        crop = im.convert("RGB").crop((x0, y0, x1, y1))
+    area = crop.width * crop.height
+    if not area:
+        return 255, 255, 255
+    # `maxcolors` is the pixel count, which no distinct-colour count can
+    # exceed, so this never returns None and falls back to a mean.
+    counts = crop.getcolors(maxcolors=area)
+    top = max(n for n, _ in counts)
+    # Ties go to the lowest RGB triple, which is what the histogram this
+    # replaced did: it sorted by colour ascending and the reader kept the
+    # first row at the maximum. Measured lexicographic and not luminance,
+    # since (10,250,250) sorted ahead of the darker (200,0,0).
+    return min(rgb for n, rgb in counts if n == top)
 
 
 def shadow_color(bg, keep: float = 0.54, hue: float = 0.3) -> str:
@@ -493,7 +504,7 @@ def _black(png: Path, words, keep, dest: Path, magick: str,
     without the fraying.
     """
     work = dest.parent
-    w, h = page_size(png, magick)
+    w, h = page_size(png)
     drawn = _strokes(words, keep, (w, h), text_unit(words),
                      work / "_strokes.png", magick, None, band, ragged=False)
     if drawn is None:
@@ -511,7 +522,7 @@ def _black(png: Path, words, keep, dest: Path, magick: str,
     return dest
 
 
-def page_size(png: Path, magick: str = "magick") -> tuple[int, int]:
+def page_size(png: Path) -> tuple[int, int]:
     """Width and height. Raises when the file will not identify.
 
     It used to answer (0, 0), which reads downstream as a page with
@@ -520,17 +531,17 @@ def page_size(png: Path, magick: str = "magick") -> tuple[int, int]:
     finished erasure. Measured byte-identical to the input, in both
     styles, exit status zero, nothing logged. A tool that could not read
     the page has to say so.
+
+    Reads the header rather than shelling a binary, because this and
+    `page_background` are the only measurements the browser engine still
+    needed and they gated every pixel assertion in the suite on a tool
+    the CI image does not carry.
     """
-    out = subprocess.run([magick, "identify", "-format", "%w %h", str(png)],
-                         capture_output=True, text=True, errors="replace",
-                         check=False)
     try:
-        w, h = (out.stdout or "").strip().splitlines()[0].split()
-        size = int(w), int(h)
-    except (AttributeError, ValueError, IndexError) as broken:
-        raise RuntimeError(
-            f"could not measure {png}: {(out.stderr or '').strip()!r}"
-        ) from broken
+        with Image.open(png) as im:
+            size = im.size
+    except (OSError, ValueError) as broken:
+        raise RuntimeError(f"could not measure {png}: {broken}") from broken
     if size[0] <= 0 or size[1] <= 0:
         raise RuntimeError(f"{png} identifies as {size[0]}x{size[1]}")
     return size
@@ -840,9 +851,9 @@ def _whiteout(png: Path, words, keep, dest: Path, box, magick: str,
               seed: int | None, color: str | None,
               band: tuple[int, int] | None = None) -> Path:
     work = dest.parent
-    fluid = color or fluid_color(page_background(png, box, magick))
+    fluid = color or fluid_color(page_background(png, box))
     unit = text_unit(words)
-    w, h = page_size(png, magick)
+    w, h = page_size(png)
 
     drawn = _strokes(words, keep, (w, h), unit, work / "_strokes.png",
                      magick, seed, band)
@@ -933,7 +944,7 @@ def _browser(png: Path, words, keep, dest: Path, box, magick: str,
     the renderer and moving them off it is its own step.
     """
     unit = text_unit(words)
-    w, h = page_size(png, magick)
+    w, h = page_size(png)
     runs = _stroke_boxes(words, keep, (w, h), unit, seed, band,
                          ragged=(style == "whiteout"))
     if not runs:
@@ -951,7 +962,7 @@ def _browser(png: Path, words, keep, dest: Path, box, magick: str,
     left = max(0, x0)
     shown = max(1, min(w - left, x1 - x0))
 
-    paper = page_background(png, box, magick) if color is None else None
+    paper = page_background(png, box) if color is None else None
     fluid = color or fluid_color(paper)
     doc = overlay.document(
         png.name, runs, kept, style=style, fluid=fluid,
@@ -995,7 +1006,7 @@ def erase(png: Path, words, keep: list[int], dest: Path,
         raise ValueError(
             f"unknown engine {engine!r}; expected one of {ENGINES}")
     unit = text_unit(words)
-    limit = page_height(png, magick)
+    limit = page_height(png)
     box = column(words, round(MARGIN * unit), page_height=limit)
     ranges = window(words, keep)
     band = covered(_bands(words), ranges, limit, unit)
@@ -1024,7 +1035,7 @@ def _frame(rendered: Path, words, keep, box, magick: str,
         ranges = window(words, keep)
 
     x0, _, x1, _ = box
-    width, total = x1 - x0, page_height(rendered, magick)
+    width, total = x1 - x0, page_height(rendered)
     spans = _spans(lines, ranges, round(FRAME_PAD * text_unit(words)), total)
     if not spans:
         return rendered
