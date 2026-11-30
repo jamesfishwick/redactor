@@ -155,7 +155,8 @@ SHOT = (1100, 5000)
 
 def erase_page(url: str, *, out: Path, runs: int = 2,
                shot_size: tuple[int, int] = SHOT, section: str = "",
-               rungs: tuple[str, ...] | None = None, rng=None):
+               rungs: tuple[str, ...] | None = None, rng=None,
+               verdict=None):
     """Read the page, enumerate its erasures. Returns (words, rung, shot) or None.
 
     `MIN_WORDS` is the bar here because this path publishes unattended, so a
@@ -165,12 +166,17 @@ def erase_page(url: str, *, out: Path, runs: int = 2,
     returns the whole article rather than one section of it. Leaving it None
     draws unseeded, which is what an unattended caller wants and means that
     run's poem cannot be derived again from its URL alone.
+
+    `verdict` is `dom.Verdict`, passed through to the readers and left
+    holding why nothing came back. The caller needs it to tell an asker
+    what happened, and a None return says only that something did.
     """
     from . import dom, ladder
 
     got = dom.read_page(url, out / "page.png", width=shot_size[0],
                         height=shot_size[1], section=section, least=MIN_WORDS,
-                        log=lambda m: print(f"  {m}", file=sys.stderr))
+                        log=lambda m: print(f"  {m}", file=sys.stderr),
+                        verdict=verdict)
     if got is None:
         return None
     words, shot = got
@@ -184,8 +190,34 @@ def erase_page(url: str, *, out: Path, runs: int = 2,
     return words, rung, shot
 
 
-def why_not(url: str) -> str:
-    """A reason a reader can act on, rather than a stack trace."""
+def why_not(url: str, verdict=None) -> str:
+    """A reason a reader can act on, in place of a stack trace.
+
+    Four causes reach here and they send an asker somewhere different. A
+    wall has a remedy, an archive mirror. A challenge has none worth
+    offering, since both readers met it. A short page is the one with
+    nothing to try. And a page read in full that no form fits is about the
+    forms rather than the page.
+
+    Without a verdict this falls back to naming the last two together,
+    which is what it said for all four before the readers could be asked.
+    """
+    if verdict is not None and verdict.walled:
+        return (f"<{url}> is behind a paywall or a sign-in page, so neither "
+                f"reader reached the article. An archive mirror of it often "
+                f"does, and erasing that works.")
+    if verdict is not None and verdict.refused:
+        return (f"<{url}> served a bot challenge rather than the page, to "
+                f"this reader and to the fallback both. Nothing here gets "
+                f"past that, and trying again from elsewhere is the site "
+                f"being asked twice.")
+    if verdict is not None and verdict.thin:
+        return (f"<{url}> gave too little readable text to erase. Pages that "
+                f"are mostly video, images or script tend to land here.")
+    if verdict is not None:
+        return (f"<{url}> read in full and no erasure of it fits any form. "
+                f"That is the forms being strict rather than the page being "
+                f"poor.")
     return (f"<{url}> gave too little readable text, or no erasure of it fits "
             f"any form. Pages that are mostly video, images or script tend to "
             f"land here.")

@@ -218,6 +218,10 @@ class Verdict:
     # other section answered a different question, and a second reader's
     # answer to a different question must not win on word count.
     named: bool = False
+    # Every reader answered, and the most any of them found was under the
+    # bar. Distinct from the three above because the page is readable and
+    # simply short, which is the one cause with no remedy to suggest.
+    thin: bool = False
 
 
 MAX_CAPTURE = 30000   # ImageMagick refuses an image taller than 32,000px
@@ -988,7 +992,8 @@ def via_steel(url: str, log=None) -> str | None:
 
 
 def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
-              section: str = "", least: int = 120, log=None):
+              section: str = "", least: int = 120, log=None,
+              verdict: Verdict | None = None):
     """Words for a page, from the DOM where it answers and Steel where it does not.
 
     The DOM is asked first and Steel is the fallback. A page that answers
@@ -1006,6 +1011,16 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     enough. Both callers went through here rather than keeping a copy,
     because the copy that lived in the CLI drifted behind every improvement
     the shared path gained and quietly read a different page from the agent.
+
+    `verdict` collects why nothing came back, which the readers knew and
+    nobody downstream could ask. A wall, a challenge and a short page all
+    returned a bare None, so an asker whose request died on a paywall was
+    told their page was thin, and the one useful thing to say to them, that
+    an archive mirror may hold the article, could not be said.
+
+    Cleared on success, because a read that answered has no cause to carry.
+    Steel can answer a page the DOM found walled, and the asker has their
+    poem either way.
     """
     from pathlib import Path
 
@@ -1013,7 +1028,7 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     # The section is chosen inside the read, not after it. The capture is
     # clipped to whatever was chosen, so asking afterwards would clip to the
     # wrong part of the page and then look for the section in it.
-    judged = Verdict()
+    judged = verdict if verdict is not None else Verdict()
     got = read(url, png, width=width, section=section, log=log, verdict=judged)
     if got is not None:
         shot, words = Path(got.png), got.words
@@ -1102,6 +1117,10 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
                         log("steel met the wall too, so its read is dropped")
                     else:
                         log("steel's markup would not read")
+                # Folded in whether or not anyone is logging, because the
+                # cause has to reach the asker and the log is diagnostics.
+                judged.refused = judged.refused or by_steel.refused
+                judged.walled = judged.walled or by_steel.walled
             elif len(again.words) <= len(words or []):
                 if log:
                     log(f"steel gave {len(again.words)} words against the "
@@ -1124,5 +1143,13 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     # wrote its own screenshot over the first one's and kept the first
     # one's words.
     if words is None or len(words) < least:
+        # Short rather than walled or refused, and the difference is the
+        # whole of this: a thin page has no remedy to offer, where a wall
+        # has an archive mirror and a challenge has neither reader.
+        judged.thin = not (judged.refused or judged.walled)
         return None
+    if verdict is not None:
+        # A read that answered carries no cause. The DOM can meet a wall on
+        # a page Steel then reads, and the asker has their poem either way.
+        verdict.refused = verdict.walled = verdict.thin = False
     return words, shot
