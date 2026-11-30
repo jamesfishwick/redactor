@@ -2020,3 +2020,221 @@ class TestRunSeedsTheErase:
         monkeypatch.setattr(run.agent, "forms_in", lambda g: [])
         run.main(["-o", str(tmp_path)])
         assert seen.get("rng", "missing") is None
+
+
+class TestALineIsARowOfInkAndTheGapsInIt:
+    """What counts as one line of the page, asked of the ink.
+
+    The id was the tag plus the y coordinate, which is wrong in both
+    directions against a real layout engine. Measured on Chromium
+    159.0.8154.6 with the fixtures below: an anchor inside a paragraph takes
+    its own tag, so `its` and `little` four pixels apart came back as two
+    lines, and both cells of a table row are TD on one baseline, so `boats`
+    and `asleep` 263 pixels apart came back as one.
+
+    The last test here is the one that says why the layout's own line box is
+    not what replaced it.
+    """
+
+    def _ids(self, html):
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100,
+                                                  "height": 900})
+                page.set_content(html)
+                raw = page.evaluate(dom.EXTRACT)
+            finally:
+                browser.close()
+        return raw, dict(zip([w["t"] for w in raw], dom._line_ids(raw),
+                             strict=True))
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_an_inline_element_does_not_start_a_line(self):
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article><p>The harbour kept its "
+            "<a href='/x'>little boats</a> asleep until morning.</p>"
+            "</article></body></html>")
+        tags = {w["t"]: w["tag"] for w in raw}
+        assert tags["its"] != tags["little"], \
+            "the fixture must straddle a tag boundary, or nothing is tested"
+        assert ids["its"] == ids["little"], "an anchor split one line in two"
+        assert len(set(ids.values())) == 1, ids
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_two_cells_of_one_row_are_two_lines(self):
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article>"
+            "<table><tr><td>boats</td>"
+            "<td style='padding-left:260px'>asleep</td></tr></table>"
+            "</article></body></html>")
+        box = {w["t"]: w for w in raw}
+        assert box["boats"]["y"] == box["asleep"]["y"], \
+            "the fixture must put both cells on one baseline"
+        gap = box["asleep"]["x"] - (box["boats"]["x"] + box["boats"]["w"])
+        assert gap > 200, f"the fixture's column gap is only {gap}px"
+        assert ids["boats"] != ids["asleep"], \
+            "a run can cross a column, so a stroke paints over it"
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_a_wrapped_paragraph_breaks_at_every_line(self):
+        """The case the line box answers on its own, and the one that would
+        pass on a grouper keying off x alone."""
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article>"
+            "<p style='width:120px'>The harbour kept its little boats asleep "
+            "until the morning came round again</p></article></body></html>")
+        assert len({w.get("ly") for w in raw}) > 3, \
+            "the fixture did not wrap, so nothing is tested"
+        rows = {w.get("ly"): set() for w in raw}
+        for w, i in zip(raw, [ids[w["t"]] for w in raw], strict=True):
+            rows[w["ly"]].add(i)
+        for ly, got in rows.items():
+            assert len(got) == 1, f"line box {ly} came back as {got}"
+        assert len(set(ids.values())) == len(rows)
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_an_inline_element_of_another_size_is_one_line(self):
+        """The case that tells the line box from the word's own box.
+
+        `getClientRects` answers per text node, so a 28px span inside 16px
+        type reports its own rect: 16..48 against its neighbours' 27..45.
+        Keying on the pair rather than on overlap split one line into three,
+        and a grouper reading each word's own box passes every other fixture
+        here, because elsewhere the two agree to the pixel.
+        """
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article><p>The harbour kept "
+            "<span style='font-size:28px'>little</span> boats asleep.</p>"
+            "</article></body></html>")
+        own = {(w["y"], w["h"]) for w in raw}
+        assert len(own) > 1, \
+            "the fixture's words agree on their own box, so nothing is tested"
+        assert len(set(ids.values())) == 1, ids
+
+    def test_the_read_gives_every_word_the_grouped_id(self, monkeypatch,
+                                                      tmp_path):
+        """`read` has to use the grouping, and nothing else here checks that.
+
+        Reverting the call site to the tag plus the y coordinate left every
+        other test in this class green, because they all ask `_line_ids`
+        directly.
+        """
+        probe = TestReadReportsItsVerdict()
+        # Two words side by side on one line box, then one on the next.
+        raw = [{"t": "alpha", "x": 10, "y": 0, "w": 40, "h": 12,
+                "chrome": False, "tag": "P", "sec": 0, "ly": 0, "lh": 18},
+               {"t": "beta", "x": 55, "y": 0, "w": 40, "h": 12,
+                "chrome": False, "tag": "A", "sec": 0, "ly": 0, "lh": 18},
+               {"t": "gamma", "x": 10, "y": 20, "w": 40, "h": 12,
+                "chrome": False, "tag": "P", "sec": 0, "ly": 20, "lh": 18}]
+        got, _, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        a, b, c = got.words
+        assert a.line == b.line, \
+            "two words of one row were split, so no run can span them"
+        assert b.line != c.line, "two rows share an id, so a run can join them"
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_a_narrow_column_breaks_at_every_line(self):
+        """Why the row test is there at all, and not the gap alone.
+
+        A wrapped line normally restarts far to the left, so the horizontal
+        gap goes strongly negative and catches the break on its own. In a
+        column narrow enough to hold one short word per line it does not: at
+        26px, `a` ends at x=15 and `bb` on the next line starts at x=8, a gap
+        of -7 against an allowance of -9, so the two lines read as one row.
+        Dropping the row test passed every other fixture in this class.
+        """
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article>"
+            "<p style='width:26px'>a bb c dd</p></article></body></html>")
+        assert len({w["y"] for w in raw}) == 4, \
+            "the fixture must put each word on its own line"
+        box = {w["t"]: w for w in raw}
+        gap = box["bb"]["x"] - (box["a"]["x"] + box["a"]["w"])
+        assert -9 <= gap <= 0, \
+            f"the fixture's line start is {gap}px away, so the gap alone catches it"
+        assert len(set(ids.values())) == 4, f"four lines came back as {ids}"
+
+    def test_a_box_with_no_line_box_groups_the_same(self):
+        """Nothing here reads `ly` or `lh`, so a producer with no browser to
+        ask gets the same grouping as one with it. Two words of a row, then
+        a row 20px down."""
+        from redactor import dom
+
+        boxes = [{"t": "a", "x": 10, "y": 0, "w": 40, "h": 12},
+                 {"t": "b", "x": 55, "y": 0, "w": 40, "h": 12},
+                 {"t": "c", "x": 10, "y": 20, "w": 40, "h": 12}]
+        assert dom._line_ids(boxes) == ["r0", "r0", "r1"]
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_the_layout_line_box_would_change_no_fixture_here(self):
+        """Why the grouping measures the word and not the line.
+
+        `getClientRects` is the engine's own answer to which row a word sits
+        on, and I expected to key on it. Over every fixture in this class
+        plus a superscript, a 7px inline and a 48px drop cap it agrees with
+        an overlap of the words' own boxes, and it is per text node rather
+        than per visual line, so a 28px span reports 16..48 against its
+        neighbours' 27..45. A failure here means a page has been found where
+        the two disagree, which is a reason to use the line box.
+        """
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        frags = [
+            "<p>The harbour kept its <a href='/x'>little boats</a> asleep.</p>",
+            ("<table><tr><td>boats</td>"
+             "<td style='padding-left:260px'>asleep</td></tr></table>"),
+            ("<p style='width:120px'>The harbour kept its little boats asleep "
+             "until the morning came round again</p>"),
+            ("<p>The harbour kept <span style='font-size:28px'>little</span> "
+             "boats asleep.</p>"),
+            "<p>The area was 12 m<sup>3</sup> before the harbour froze.</p>",
+            ("<p>The harbour kept <span style='font-size:7px;"
+             "vertical-align:super'>little</span> boats asleep.</p>"),
+            ("<p><span style='font-size:48px;float:left'>T</span>he harbour "
+             "kept its little boats asleep.</p>"),
+        ]
+
+        def by_line_box(boxes):
+            out, n, prev = [], 0, None
+            for b in boxes:
+                top, tall = b.get("ly", b["y"]), b.get("lh") or b["h"]
+                if prev is not None:
+                    ptop, ptall, px, pw = prev
+                    row = top < ptop + ptall and top + tall > ptop
+                    reach = max(tall, ptall) or 1
+                    gap = b["x"] - (px + pw)
+                    if not (row and -reach / 2 <= gap <= reach * dom.LINE_GAP):
+                        n += 1
+                out.append(f"r{n}")
+                prev = (top, tall, b["x"], b["w"])
+            return out
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                for frag in frags:
+                    page = browser.new_page(viewport={"width": 1100,
+                                                      "height": 900})
+                    page.set_content("<!doctype html><html><body><article>"
+                                     f"{frag}</article></body></html>")
+                    raw = page.evaluate(dom.EXTRACT)
+                    page.close()
+                    assert raw, frag
+                    assert any(w.get("lh") for w in raw), \
+                        f"no line box came back, so nothing is compared: {frag}"
+                    assert dom._line_ids(raw) == by_line_box(raw), frag
+            finally:
+                browser.close()

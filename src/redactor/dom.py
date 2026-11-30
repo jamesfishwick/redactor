@@ -443,16 +443,14 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
         browser.close()
 
     words, sections = [], []
-    for w in kept:
+    for w, line in zip(kept, _line_ids(kept), strict=True):
         words.append(Word(
             text=w["t"],
             # Boxes are reported against the page, the capture starts at the
             # clip, so positions move with it.
             left=w["x"] - clip["x"], top=w["y"] - clip["y"],
             width=w["w"], height=w["h"],
-            # Words share a line when they share a parent element and a
-            # baseline, which is what a visual run has to respect.
-            line=f"{w['tag']}-{w['y']}",
+            line=line,
             line_top=w.get("ly", w["y"]) - clip["y"],
             line_height=w.get("lh", 0),
         ))
@@ -606,6 +604,63 @@ def _a_section(pool, rng=None, floor: int = 150):
         return pool
     weights = [min(len(v), SECTION_CAP) for v in eligible]
     return (rng or random.Random()).choices(eligible, weights=weights)[0]
+
+
+# How far two words on one line box may sit apart and still be one stroke,
+# as a multiple of their own height, so the test scales with the type rather
+# than assuming a size. Measured against a real layout engine: an ordinary
+# word space runs 3 to 14 pixels at a median word height of 16 to 18, and the
+# gap between two cells of a table row was 263.
+LINE_GAP = 1.0
+
+
+def _line_ids(boxes, gap_ratio: float = LINE_GAP) -> list[str]:
+    """One id per stretch of ink a reader sees as a single line.
+
+    Contiguity is this project's whole claim to inheriting the source's
+    grammar, so what counts as one line decides which poems exist. Two
+    questions have to be answered and only one of them has an authoritative
+    answer in the DOM.
+
+    Asking the DOM got it wrong in both directions. Measured against
+    Chromium 159.0.8154.6 on the fixtures in
+    `TestALineIsTheLayoutsLineBoxAndTheGap`: an anchor inside a paragraph
+    takes its own tag, so `its` and `little` four pixels apart came back as
+    two lines, and both cells of a table row are TD on one baseline, so
+    `boats` and `asleep` 263 pixels apart came back as one.
+
+    So both questions are asked of the ink. Do these two boxes share a row,
+    and is what lies between them a space or a column. The second has no
+    answer in the DOM at all, because a space and a column gap are the same
+    fact to the layout and only the distance separates them, so the id breaks
+    at a gap wider than the type is tall. A negative gap is still a space,
+    since boxes overlap often enough to matter.
+
+    The line box is not used, and I expected to use it. `getClientRects`
+    gives the line the engine laid out, which is the authoritative answer to
+    the first question, and on seven fixtures it never changed the grouping:
+    a vertical overlap of the words' own boxes agrees with it on wrapped
+    paragraphs, table rows, inline anchors, a 28px span in 16px type, a
+    superscript, a 7px inline and a 48px drop cap. It is also per text node
+    rather than per visual line, so that 28px span reports 16..48 against its
+    neighbours' 27..45 and an equality test on it splits one line into three.
+    `Word.line_height` still carries it, because `_bands` has its own use for
+    it, and this grouping does not.
+    """
+    ids: list[str] = []
+    n = 0
+    prev = None
+    for b in boxes:
+        if prev is not None:
+            ptop, ptall, px, pw = prev
+            row = b["y"] < ptop + ptall and b["y"] + b["h"] > ptop
+            reach = max(b["h"], ptall) or 1
+            gap = b["x"] - (px + pw)
+            if not (row and -reach / 2 <= gap <= reach * gap_ratio):
+                n += 1
+        ids.append(f"r{n}")
+        prev = (b["y"], b["h"], b["x"], b["w"])
+    return ids
 
 
 def _clip(kept, width: int) -> dict:
