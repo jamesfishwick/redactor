@@ -20,6 +20,30 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+FURNITURE = (
+    "nav", "header", "footer", "aside", "form",
+    "[role=navigation]", "[role=banner]", "[role=contentinfo]",
+    "[role=search]", "[role=dialog]", "[role=alertdialog]",
+    "[aria-modal=true]", "dialog",
+    "[id*=cookie i]", "[class*=cookie i]",
+    "[id*=consent i]", "[class*=consent i]",
+    "[id*=gdpr i]", "[class*=gdpr i]",
+    "[class*=newsletter i]", "[class*=subscribe i]",
+    "[class*=paywall i]", "[class*=modal i]", "[class*=popup i]",
+    "[class*=banner i]", "[class*=notice i]",
+)
+"""Everything the furniture filter drops from the word pool.
+
+Lifted out of `EXTRACT` because `HIDE` has to take the same list. A page's
+cookie bar was being dropped from the words and kept in the screenshot, so
+it read through the finished erasure at full weight: nothing had a box
+there, so nothing drew a stroke over it. The filter and the capture have to
+be told the same thing, and two copies of a list are two lists.
+"""
+
+_CHROME_JS = repr(",".join(FURNITURE))
+
+
 # Walks text nodes, measures each word, and marks the ones inside page
 # furniture. Runs in the page, so it sees the laid-out result rather than the
 # markup: text hidden by CSS is skipped because its box has no size.
@@ -29,18 +53,7 @@ EXTRACT = r"""() => {
   // so the landmark elements alone do not catch them. They read as body text
   // and then turn up in the poem: one page erased down to its own cookie
   // banner, which is the page's lawyers rather than the page.
-  const CHROME = [
-    'nav', 'header', 'footer', 'aside', 'form',
-    '[role=navigation]', '[role=banner]', '[role=contentinfo]',
-    '[role=search]', '[role=dialog]', '[role=alertdialog]',
-    '[aria-modal=true]', 'dialog',
-    '[id*=cookie i]', '[class*=cookie i]',
-    '[id*=consent i]', '[class*=consent i]',
-    '[id*=gdpr i]', '[class*=gdpr i]',
-    '[class*=newsletter i]', '[class*=subscribe i]',
-    '[class*=paywall i]', '[class*=modal i]', '[class*=popup i]',
-    '[class*=banner i]', '[class*=notice i]',
-  ].join(',');
+  const CHROME = __CHROME__;
   // A control is not prose, and the article marker cannot refuse one: a
   // button sits inside the article container, so it is inside the marked
   // box. Its label reads like a word and behaves like a word, and a BBC
@@ -154,7 +167,39 @@ EXTRACT = r"""() => {
     }
   }
   return out;
-}"""
+}""".replace("__CHROME__", _CHROME_JS)
+
+# Run after `EXTRACT` and before the screenshot, so every box is already
+# measured against the page as it was laid out.
+HIDE = r"""() => {
+  const CHROME = __CHROME__;
+  // `visibility`, never `display`. The boxes were measured with these
+  // elements in the flow, and taking one out of it moves every word below:
+  // the strokes would then land above the type they were cut for. Hidden
+  // this way an element keeps its space, and its space is paper.
+  const hide = (el) => el.style.setProperty('visibility', 'hidden',
+                                            'important');
+  const gone = new Set();
+  for (const el of document.querySelectorAll(CHROME)) {
+    hide(el);
+    gone.add(el);
+  }
+  const marked = document.querySelector('[data-redactor-article]');
+  if (marked) {
+    // The filter drops every word outside the marked article, so the
+    // capture has to lose the same ground. An ancestor stays visible or
+    // the article goes with it, because `visibility` inherits.
+    for (const el of document.body.querySelectorAll('*')) {
+      if (el !== marked && !marked.contains(el) && !el.contains(marked)) {
+        hide(el);
+        gone.add(el);
+      }
+    }
+  }
+  return gone.size;
+}""".replace("__CHROME__", _CHROME_JS)
+
+
 
 
 def slice_between(words, start: str, end: str | None = None):
@@ -518,6 +563,17 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 # poem came from where it did.
                 head = " ".join(w["t"] for w in kept[:7])
                 log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
+            if body_only:
+                # The filter drops furniture from the words, and until now
+                # the capture kept it. Nothing has a box over a cookie bar,
+                # so nothing draws a stroke there and it reads through the
+                # finished erasure at full weight. Measured on one Vice
+                # article: 1430 words reported, none of them the banner,
+                # and four of its phrases legible in the render.
+                blanked = page.evaluate(HIDE)
+                if log and blanked:
+                    log(f"hid {blanked} elements the filter had already "
+                        f"dropped, so they cannot read through the marks")
             clip = _clip(countable, width)
             page.screenshot(path=str(png), full_page=True, clip=clip)
         except Exception as e:  # noqa: BLE001 - a browser fails unpredictably
