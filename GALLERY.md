@@ -7,6 +7,21 @@ The agent writes this file. It was pruned once by hand, after the reader
 learned to skip page furniture: several early entries had erased a cookie
 banner or a nav bar rather than an article.
 
+## 2026-11-30-003927
+
+```
+is full of big plans,
+busy calendars and the
+occasional late
+night. raw ingredients such
+as broken rice, apple cores,
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-30-003927/erasure.png)
+
+tanka, from <https://retailtimes.co.uk/joe-the-juice-debuts-improved-joe-ho-ho-christmas-sandwich/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-30-003927)
+
+---
 ## 2026-11-29-222811
 
 ```
