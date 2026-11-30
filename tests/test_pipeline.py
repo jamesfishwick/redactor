@@ -1646,3 +1646,36 @@ class TestTypographicApostrophes:
 
         assert syllables("they\u2019re") == 1
         assert stress("they\u2019re") is not None
+
+
+class TestRarityDiscriminates:
+    """The rarity signal has to separate the words the sampler chooses between."""
+
+    def test_a_repeated_content_word_is_penalised_on_a_page_of_stopwords(self):
+        """`most` was the commonest token overall, which on English prose is
+        always a function word. That set the denominator so high that a word
+        repeated fifty times weighed 0.9727 against 1.0000 for a word used
+        once, a gap of 2.7%."""
+        import itertools
+        import string
+
+        from redactor import weigh
+        from redactor.prosody import normalize
+        from redactor.source import Word
+
+        distinct = ["".join(t) for t in
+                    itertools.islice(itertools.product(string.ascii_lowercase, repeat=4), 400)]
+        assert len({normalize(d) for d in distinct}) == len(distinct), \
+            "the filler tokens collapsed under normalize, so the page is degenerate"
+        page = ["the"] * 300 + ["agent"] * 50 + distinct
+        words = [Word(t) for t in page]
+        w = weigh.weights(words)
+        by = {normalize(t): w[i] for i, t in enumerate(page)}
+        hapax = by[normalize(distinct[0])]
+        assert hapax == 1.0
+        # Half the distance to the floor or better, against the 3% the old
+        # normaliser managed.
+        assert by["agent"] <= 0.75, (
+            f"a word used 50 times weighs {by['agent']:.4f} against {hapax:.4f}")
+        # And the function word still bottoms out below every content word.
+        assert by["the"] < by["agent"]
