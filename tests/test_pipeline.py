@@ -2897,3 +2897,108 @@ class TestDescribe:
         said = describe(Rung("tanka", False, 4825, []))
         assert "4,825" in said
         assert "on that rhyme" not in said
+
+
+class TestDocstringFiguresReproduce:
+    """Every pair count `_mean_weight`'s docstring quotes, computed here.
+
+    Four figures on this branch could not be rechecked by a reader, because the
+    text named a count without naming the fixture, the form, the run cap or the
+    tie convention. Two of them were measured correctly and still read as
+    unfalsifiable. A figure that lives in an assertion cannot drift from the
+    code that produced it, which is the only version of this that holds.
+    """
+
+    def _ordered(self):
+        """Every lune erasure of the Moby fixture, with its three scores."""
+        import math
+
+        from redactor import weigh
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        words = [Word(t) for t in MOBY]
+        w = weigh.weights(words)
+        out = []
+        for c in Enumerator(words, FORMS["lune"], max_runs=2).all():
+            idx = [i for line in c.lines for i in line]
+            out.append((
+                len(idx),
+                math.prod(w[i] for i in idx),
+                sum(w[i] for i in idx) / len(idx),
+                math.exp(sum(math.log(w[i]) for i in idx) / len(idx)),
+            ))
+        return out
+
+    TOLERANCE = 1e-9
+    """What counts as a tie. Not exact equality.
+
+    Counting a tie as a disagreement put the across-count percentage on the
+    wrong side of a float: 7.09 on CPython 3.13 and 6.98 on 3.11, because
+    11,035 pairs sit at a geometric tie and the comparison flipped with the
+    last bit. A figure that moves with the interpreter is no more recheckable
+    than one with no conditions at all.
+    """
+
+    @classmethod
+    def _tie(cls, a, b):
+        return abs(a - b) <= cls.TOLERANCE * max(abs(a), abs(b), 1e-300)
+
+    @classmethod
+    def _disagreements(cls, pairs):
+        """The convention, in code so it cannot be left unstated.
+
+        A pair is compared only where the products differ and neither candidate
+        score ties, since nothing can disagree about equal things and a tie
+        carries no order to disagree with.
+        """
+        total = arith = geo = 0
+        for (_, p1, a1, g1), (_, p2, a2, g2) in pairs:
+            if cls._tie(p1, p2):
+                continue
+            if cls._tie(a1, a2) or cls._tie(g1, g2):
+                continue
+            total += 1
+            arith += (a1 > a2) != (p1 > p2)
+            geo += (g1 > g2) != (p1 > p2)
+        return total, arith, geo
+
+    def test_the_pair_counts_in_this_docstring_reproduce(self):
+        import collections
+        import itertools
+
+        rows = self._ordered()
+        assert len(rows) == 1521
+
+        by_length = collections.defaultdict(list)
+        for r in rows:
+            by_length[r[0]].append(r)
+        assert sorted(by_length) == [6, 7, 8, 9, 10, 11, 12]
+        within = itertools.chain.from_iterable(
+            itertools.combinations(v, 2) for v in by_length.values())
+        total, arith, geo = self._disagreements(within)
+        assert (total, geo, arith) == (230700, 0, 3022), (total, geo, arith)
+
+        all_total, all_arith, all_geo = self._disagreements(
+            itertools.combinations(rows, 2))
+        assert all_total == 1062499, all_total
+        pct = round(100 * all_geo / all_total, 2)
+        assert pct == 6.43, pct
+        assert round(100 * all_arith / all_total, 2) == 8.01
+
+        # And read the figures back out of the docstring itself. Asserting the
+        # computation alone left the prose free to drift from it: changing
+        # a figure in the docstring to anything at all passed the whole
+        # suite, which is the drift this test was added to prevent. The
+        # anecdote named the figure it was found on and that figure has
+        # since moved, so naming one here would drift the same way.
+        from redactor import ladder
+
+        doc = " ".join(ladder._mean_weight.__doc__.split())
+        quoted = {n.replace(",", "") for n in
+                  __import__("re").findall(r"\d[\d,]*(?:\.\d+)?", doc)}
+        for figure in (total, geo, arith, all_total, pct):
+            text = f"{figure:,}" if isinstance(figure, int) else str(figure)
+            assert text.replace(",", "") in quoted, (
+                f"the docstring does not quote {text}, so its figures have "
+                f"drifted from what this test measures")
