@@ -106,7 +106,9 @@ def _why(err) -> str:
     return reason if isinstance(reason, str) and reason else str(payload)[:300]
 
 
-_SCORED = re.compile(r"^\s*(\d+)\s*[:.)]\s*([0-5])(?:\.\d+)?(?:\s*/\s*5)?[\s:.\-/]*(.*)$")
+_SCORED = re.compile(
+    r"^\s*(\d+)\s*[:.)]\s*([0-5])(?:\.\d+)?(?:\s*/\s*5)?"
+    r"[\s,;:.\-\u2013\u2014/]*(.*)$")
 """Poem number, score, sentence.
 
 The fractional part and a trailing `/5` are swallowed rather than left to
@@ -114,6 +116,15 @@ the sentence. `1: 4.5 lovely` published the caption `5 lovely` and
 `1: 5/5 excellent` published `5 excellent`, because the pattern stopped at
 the first digit and the separator class did not eat what followed. The
 score itself stays the integer part, since the prompt asks out of 5.
+
+The separator class holds every mark a model has been seen to put between
+the score and the sentence, because whatever it does not eat is published.
+It took whitespace, colon, period, hyphen and slash, and a published
+caption read `, "dies under radio picks up / signals" turns the death
+into...` with the comma still on it. Of seven separators tried against the
+old class, four survived into the sentence: a comma, a semicolon, an en
+dash and an em dash. `note.strip()` is no help, since it takes whitespace
+and this is punctuation.
 """
 
 TOKENS_A_LINE = 20
