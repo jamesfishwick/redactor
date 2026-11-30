@@ -192,11 +192,16 @@ class TestSectionIsDrawn:
     """A long page offers many sections, and the maximum is not a choice."""
 
     def _page(self):
-        # Three sections: one huge, two ordinary, plus one below the floor.
+        # Over SECTION_CAP in total, because that is the only size that
+        # draws now: under it the enumerator reads the whole pool and there
+        # is nothing to sample. Three sections above the floor, one huge,
+        # plus one below it.
+        from redactor import dom
         pool = []
-        for sec, n in ((0, 4000), (1, 300), (2, 300), (3, 10)):
+        for sec, n in ((0, dom.SECTION_CAP), (1, 300), (2, 300), (3, 10)):
             pool += [{"t": f"w{sec}", "chrome": False, "sec": sec}
                      for _ in range(n)]
+        assert len(pool) >= dom.SECTION_CAP, "the fixture would not draw"
         return pool
 
     def test_the_longest_does_not_win_every_time(self):
@@ -685,6 +690,10 @@ class TestARefusalIsAboutThePageNotTheDraw:
     section carrying it holds eight words. So `read` came back unrefused
     and `read_page` handed the url to Steel, which is the one thing a
     challenge is supposed to prevent.
+
+    The two explanatory sections are long enough to put the page over
+    `SECTION_CAP`, which is the size that draws at all: under the cap the
+    whole pool is read and this difference cannot arise.
     """
 
     def _page(self):
@@ -694,11 +703,12 @@ class TestARefusalIsAboutThePageNotTheDraw:
                     for i, t in enumerate(text.split())]
         # The wording sits in a short section, the way a block page puts
         # its headline above two long explanatory ones.
+        long_ = (dom.SECTION_CAP // 2) // 13 + 1
         return (part("Sorry you have been blocked from this website", 0)
                 + part("Why have I been stopped here and what the operator "
-                       "can do about it " * 20, 1)
+                       "can do about it " * long_, 1)
                 + part("You can email the site owner to let them know you "
-                       "were prevented from reading " * 20, 2))
+                       "were prevented from reading " * long_, 2))
 
     def test_the_draw_cannot_reach_the_wording(self):
         # The premise. Without it the test below passes on a page where
@@ -1226,12 +1236,19 @@ class TestTheConsentGuardWatchesWhatGetsPublished:
         the whole pool when only one run clears its floor. So a one-section
         page cannot tell the two scopes apart: the drawn words and the
         document are then the same list.
+
+        Each section is sized so the page clears `SECTION_CAP`, which is
+        what makes it draw at all: under the cap the whole pool is read and
+        the two scopes are again the same list.
         """
+        from redactor import dom
+
+        per = dom.SECTION_CAP // max(1, sections - 1) + 1
         raw, y = [], 0
         for sec in range(sections):
-            words = (self.BODY * 12)[:200]
+            words = (self.BODY * (per // len(self.BODY) + 2))[:per]
             if sec == sections - 1:
-                words = (self.BODY * 12)[:180] + self.BAR
+                words = words[:per - len(self.BAR)] + self.BAR
             for t in words:
                 raw.append({"t": t, "x": 10, "y": y, "w": 40, "h": 12,
                             "chrome": True, "tag": "P", "sec": sec})
@@ -1477,12 +1494,21 @@ class TestWhatTheNarrowWindowCosts:
 class TestTheRescueLogCountsBothThings:
     def test_it_separates_what_matched_from_what_was_kept(
             self, monkeypatch, tmp_path):
-        # A long page draws one section, so the two numbers differ and the
-        # line cannot report one of them twice. With both the same, calling
-        # the matched pool the kept words was free to reinstate.
-        raw = [{"t": f"w{i}", "x": 10, "y": i * 20, "w": 40, "h": 12,
-                "chrome": True, "tag": "P", "sec": i // 200}
-               for i in range(400)]
+        # A page over SECTION_CAP draws one section, so the two numbers
+        # differ and the line cannot report one of them twice. With both the
+        # same, calling the matched pool the kept words was free to
+        # reinstate, and under the cap the whole pool is read.
+        #
+        # Letters only, because `normalize_ok` refuses a token carrying a
+        # digit and the read applies it. A synthetic `w0`-style fixture
+        # empties the pool and the read comes back None.
+        from redactor import dom
+        n = dom.SECTION_CAP + 400
+        raw = [{"t": f"w{chr(97 + i // 676 % 26)}"
+                     f"{chr(97 + i // 26 % 26)}{chr(97 + i % 26)}",
+                "x": 10, "y": i * 20, "w": 40, "h": 12,
+                "chrome": True, "tag": "P", "sec": i // (n // 3)}
+               for i in range(n)]
         probe = TestReadReportsItsVerdict()
         got, _, said = probe._read(monkeypatch, tmp_path, raw)
         assert got is not None
@@ -1796,7 +1822,10 @@ class TestTheWallVerdictDoesNotDependOnTheDraw:
     reader after it then published the whole page, appeal included.
     """
 
-    def _page(self, per_section=160):
+    def _page(self, per_section=3200):
+        # Five sections over SECTION_CAP between them, which is the size that
+        # draws: under the cap the whole pool is read and the draw this test
+        # is about does not happen.
         body = "the court weighed the argument at length and then moved on"
         parts = [body] * 4 + ["subscribe to continue reading " + body]
         raw = []
@@ -2020,3 +2049,498 @@ class TestRunSeedsTheErase:
         monkeypatch.setattr(run.agent, "forms_in", lambda g: [])
         run.main(["-o", str(tmp_path)])
         assert seen.get("rng", "missing") is None
+
+
+class TestALineIsARowOfInkAndTheGapsInIt:
+    """What counts as one line of the page, asked of the ink.
+
+    The id was the tag plus the y coordinate, which is wrong in both
+    directions against a real layout engine. Measured on Chromium
+    159.0.8154.6 with the fixtures below: an anchor inside a paragraph takes
+    its own tag, so `its` and `little` four pixels apart came back as two
+    lines, and both cells of a table row are TD on one baseline, so `boats`
+    and `asleep` 263 pixels apart came back as one.
+
+    The last test here is the one that says why the layout's own line box is
+    not what replaced it.
+    """
+
+    def _ids(self, html):
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100,
+                                                  "height": 900})
+                page.set_content(html)
+                raw = page.evaluate(dom.EXTRACT)
+            finally:
+                browser.close()
+        return raw, dict(zip([w["t"] for w in raw], dom._line_ids(raw),
+                             strict=True))
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_an_inline_element_does_not_start_a_line(self):
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article><p>The harbour kept its "
+            "<a href='/x'>little boats</a> asleep until morning.</p>"
+            "</article></body></html>")
+        tags = {w["t"]: w["tag"] for w in raw}
+        assert tags["its"] != tags["little"], \
+            "the fixture must straddle a tag boundary, or nothing is tested"
+        assert ids["its"] == ids["little"], "an anchor split one line in two"
+        assert len(set(ids.values())) == 1, ids
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_two_cells_of_one_row_are_two_lines(self):
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article>"
+            "<table><tr><td>boats</td>"
+            "<td style='padding-left:260px'>asleep</td></tr></table>"
+            "</article></body></html>")
+        box = {w["t"]: w for w in raw}
+        assert box["boats"]["y"] == box["asleep"]["y"], \
+            "the fixture must put both cells on one baseline"
+        gap = box["asleep"]["x"] - (box["boats"]["x"] + box["boats"]["w"])
+        assert gap > 200, f"the fixture's column gap is only {gap}px"
+        assert ids["boats"] != ids["asleep"], \
+            "a run can cross a column, so a stroke paints over it"
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_a_wrapped_paragraph_breaks_at_every_line(self):
+        """The case the line box answers on its own, and the one that would
+        pass on a grouper keying off x alone."""
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article>"
+            "<p style='width:120px'>The harbour kept its little boats asleep "
+            "until the morning came round again</p></article></body></html>")
+        assert len({w.get("ly") for w in raw}) > 3, \
+            "the fixture did not wrap, so nothing is tested"
+        rows = {w.get("ly"): set() for w in raw}
+        for w, i in zip(raw, [ids[w["t"]] for w in raw], strict=True):
+            rows[w["ly"]].add(i)
+        for ly, got in rows.items():
+            assert len(got) == 1, f"line box {ly} came back as {got}"
+        assert len(set(ids.values())) == len(rows)
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_an_inline_element_of_another_size_is_one_line(self):
+        """The case that tells the line box from the word's own box.
+
+        `getClientRects` answers per text node, so a 28px span inside 16px
+        type reports its own rect: 16..48 against its neighbours' 27..45.
+        Keying on the pair rather than on overlap split one line into three,
+        and a grouper reading each word's own box passes every other fixture
+        here, because elsewhere the two agree to the pixel.
+        """
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article><p>The harbour kept "
+            "<span style='font-size:28px'>little</span> boats asleep.</p>"
+            "</article></body></html>")
+        own = {(w["y"], w["h"]) for w in raw}
+        assert len(own) > 1, \
+            "the fixture's words agree on their own box, so nothing is tested"
+        assert len(set(ids.values())) == 1, ids
+
+    def test_the_read_gives_every_word_the_grouped_id(self, monkeypatch,
+                                                      tmp_path):
+        """`read` has to use the grouping, and nothing else here checks that.
+
+        Reverting the call site to the tag plus the y coordinate left every
+        other test in this class green, because they all ask `_line_ids`
+        directly.
+        """
+        probe = TestReadReportsItsVerdict()
+        # Two words side by side on one line box, then one on the next.
+        raw = [{"t": "alpha", "x": 10, "y": 0, "w": 40, "h": 12,
+                "chrome": False, "tag": "P", "sec": 0, "ly": 0, "lh": 18},
+               {"t": "beta", "x": 55, "y": 0, "w": 40, "h": 12,
+                "chrome": False, "tag": "A", "sec": 0, "ly": 0, "lh": 18},
+               {"t": "gamma", "x": 10, "y": 20, "w": 40, "h": 12,
+                "chrome": False, "tag": "P", "sec": 0, "ly": 20, "lh": 18}]
+        got, _, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        a, b, c = got.words
+        assert a.line == b.line, \
+            "two words of one row were split, so no run can span them"
+        assert b.line != c.line, "two rows share an id, so a run can join them"
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_a_narrow_column_breaks_at_every_line(self):
+        """Why the row test is there at all, and not the gap alone.
+
+        A wrapped line normally restarts far to the left, so the horizontal
+        gap goes strongly negative and catches the break on its own. In a
+        column narrow enough to hold one short word per line it does not: at
+        26px, `a` ends at x=15 and `bb` on the next line starts at x=8, a gap
+        of -7 against an allowance of -9, so the two lines read as one row.
+        Dropping the row test passed every other fixture in this class.
+        """
+        raw, ids = self._ids(
+            "<!doctype html><html><body><article>"
+            "<p style='width:26px'>a bb c dd</p></article></body></html>")
+        assert len({w["y"] for w in raw}) == 4, \
+            "the fixture must put each word on its own line"
+        box = {w["t"]: w for w in raw}
+        gap = box["bb"]["x"] - (box["a"]["x"] + box["a"]["w"])
+        assert -9 <= gap <= 0, \
+            f"the fixture's line start is {gap}px away, so the gap alone catches it"
+        assert len(set(ids.values())) == 4, f"four lines came back as {ids}"
+
+    def test_a_box_with_no_line_box_groups_the_same(self):
+        """Nothing here reads `ly` or `lh`, so a producer with no browser to
+        ask gets the same grouping as one with it. Two words of a row, then
+        a row 20px down."""
+        from redactor import dom
+
+        boxes = [{"t": "a", "x": 10, "y": 0, "w": 40, "h": 12},
+                 {"t": "b", "x": 55, "y": 0, "w": 40, "h": 12},
+                 {"t": "c", "x": 10, "y": 20, "w": 40, "h": 12}]
+        assert dom._line_ids(boxes) == ["r0", "r0", "r1"]
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_the_layout_line_box_would_change_no_fixture_here(self):
+        """Why the grouping measures the word and not the line.
+
+        `getClientRects` is the engine's own answer to which row a word sits
+        on, and I expected to key on it. Over every fixture in this class
+        plus a superscript, a 7px inline and a 48px drop cap it agrees with
+        an overlap of the words' own boxes, and it is per text node rather
+        than per visual line, so a 28px span reports 16..48 against its
+        neighbours' 27..45. A failure here means a page has been found where
+        the two disagree, which is a reason to use the line box.
+        """
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        frags = [
+            "<p>The harbour kept its <a href='/x'>little boats</a> asleep.</p>",
+            ("<table><tr><td>boats</td>"
+             "<td style='padding-left:260px'>asleep</td></tr></table>"),
+            ("<p style='width:120px'>The harbour kept its little boats asleep "
+             "until the morning came round again</p>"),
+            ("<p>The harbour kept <span style='font-size:28px'>little</span> "
+             "boats asleep.</p>"),
+            "<p>The area was 12 m<sup>3</sup> before the harbour froze.</p>",
+            ("<p>The harbour kept <span style='font-size:7px;"
+             "vertical-align:super'>little</span> boats asleep.</p>"),
+            ("<p><span style='font-size:48px;float:left'>T</span>he harbour "
+             "kept its little boats asleep.</p>"),
+        ]
+
+        def by_line_box(boxes):
+            out, n, prev = [], 0, None
+            for b in boxes:
+                top, tall = b.get("ly", b["y"]), b.get("lh") or b["h"]
+                if prev is not None:
+                    ptop, ptall, px, pw = prev
+                    row = top < ptop + ptall and top + tall > ptop
+                    reach = max(tall, ptall) or 1
+                    gap = b["x"] - (px + pw)
+                    if not (row and -reach / 2 <= gap <= reach * dom.LINE_GAP):
+                        n += 1
+                out.append(f"r{n}")
+                prev = (top, tall, b["x"], b["w"])
+            return out
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                for frag in frags:
+                    page = browser.new_page(viewport={"width": 1100,
+                                                      "height": 900})
+                    page.set_content("<!doctype html><html><body><article>"
+                                     f"{frag}</article></body></html>")
+                    raw = page.evaluate(dom.EXTRACT)
+                    page.close()
+                    assert raw, frag
+                    assert any(w.get("lh") for w in raw), \
+                        f"no line box came back, so nothing is compared: {frag}"
+                    assert dom._line_ids(raw) == by_line_box(raw), frag
+            finally:
+                browser.close()
+
+
+class TestFurnitureInsideTheMarkedArticle:
+    """Two things the article marker cannot refuse.
+
+    `MARK_ARTICLE` finds the container holding the article and the extractor
+    keeps what is inside it, which is a question about node identity and the
+    right one for anything outside. A control and a follow trailer are both
+    inside: the button sits in the article's own markup, and the trailer is
+    an ordinary paragraph an extractor run over the rendered DOM keeps. Both
+    reached a pool on a live BBC article.
+    """
+
+    def _chrome(self, html):
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100,
+                                                  "height": 2000})
+                page.set_content(html)
+                raw = page.evaluate(dom.EXTRACT)
+            finally:
+                browser.close()
+        return {w["t"]: w["chrome"] for w in raw}
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_button_label_is_not_prose(self):
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<button aria-label='Save'><span>Save</span></button>"
+            "<p>Daphne saved the pudding for the winter.</p>"
+            "</article></body></html>")
+        assert "Save" in got, "the fixture never produced the button label"
+        assert got["Save"], "a button label reached the pool"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_follow_trailer_is_furniture(self):
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<p>Follow us on "
+            "<a href='https://www.facebook.com/x'>Facebook</a> and "
+            "<a href='https://x.com/y'>X</a>.</p>"
+            "</article></body></html>")
+        for word in ("Follow", "Facebook", "X"):
+            assert got.get(word), f"{word!r} reached the pool"
+        assert not got["steamed"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_list_built_share_row_is_furniture(self):
+        """The commonest share-row markup. Judged at the innermost block each
+        `li` holds one platform, so the count never reaches two."""
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<ul class='share'>"
+            "<li><a href='https://www.facebook.com/x'>Facebook</a></li>"
+            "<li><a href='https://x.com/y'>X</a></li>"
+            "</ul></article></body></html>")
+        for word in ("Facebook", "X"):
+            assert got.get(word), f"{word!r} reached the pool as prose"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_div_per_icon_share_row_is_furniture(self):
+        """The same hole one tag down, a row of nested divs."""
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<div class='share'>"
+            "<div><a href='https://www.facebook.com/x'>Facebook</a></div>"
+            "<div><a href='https://www.instagram.com/y'>Instagram</a></div>"
+            "</div></article></body></html>")
+        for word in ("Facebook", "Instagram"):
+            assert got.get(word), f"{word!r} reached the pool as prose"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_wrapper_holding_a_share_row_keeps_its_article(self):
+        """`closest` climbs, so the question has to be asked of the row.
+
+        A heading has no `p` or `li` ancestor and bare prose has none
+        either, so both resolve to the wrapper div, and a wrapper on a news
+        page holds the share row as well as the body. Measured before the
+        guard: 23 of 23 words came back furniture, headline included.
+        """
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<div class='article-body'>"
+            "<h1>The harbour at midwinter</h1>"
+            "Daphne steamed the pudding every autumn without fail."
+            "<p>Follow us on "
+            "<a href='https://www.facebook.com/x'>Facebook</a> and "
+            "<a href='https://x.com/y'>X</a>.</p>"
+            "</div></article></body></html>")
+        for word in ("midwinter", "Daphne", "pudding"):
+            assert word in got, f"the fixture never produced {word!r}"
+            assert not got[word], f"{word!r} was called furniture"
+        assert got.get("Facebook"), "the follow row escaped"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_one_social_link_in_a_sentence_is_not_a_row(self):
+        """A paragraph may name a website without being a share bar. The rule
+        wants two distinct platforms, so prose survives."""
+        got = self._chrome(
+            "<!doctype html><html><body><article><p>"
+            "She posted the recipe to "
+            "<a href='https://www.facebook.com/groups/puddings'>a group</a> "
+            "and forgot about it until the winter came round again."
+            "</p></article></body></html>")
+        assert "recipe" in got, "the fixture never produced the prose"
+        assert not got["recipe"]
+        assert not got["winter"]
+
+
+class TestADigitCannotReachThePool:
+    """The gate the OCR path applies and this one never did.
+
+    `prosody` counts syllables from letters, so a token carrying a digit is
+    worth none: "2026" counted zero and "52-year-old" counted two. One
+    published tanka's second line read "grandmother's 52-year-old Christmas"
+    at a counted seven against a spoken ten.
+    """
+
+    def test_a_numeral_is_dropped_from_the_pool(self, monkeypatch, tmp_path):
+        probe = TestReadReportsItsVerdict()
+        got, _, said = probe._read(monkeypatch, tmp_path, raw_words(
+            ["Call", "me", "2026", "Ishmael", "52-year-old", "some", "years"]))
+        assert got is not None
+        assert [w.text for w in got.words] == [
+            "Call", "me", "Ishmael", "some", "years"]
+        assert any("carry a digit" in m for m in said), said
+
+    def test_a_page_of_numerals_says_why_it_gave_nothing(self, monkeypatch,
+                                                         tmp_path):
+        """This exit returned None with nothing in the log. A page that is
+        mostly numerals empties the pool here, and so does a Cyrillic, Greek
+        or CJK page, which carries no letter `normalize_ok` counts."""
+        probe = TestReadReportsItsVerdict()
+        got, verdict, said = probe._read(monkeypatch, tmp_path,
+                                         raw_words(["2026", "1965", "52"]))
+        assert got is None
+        assert verdict.refused is False, \
+            "an uncountable page is not a refusal, so the fallbacks still run"
+        assert any("carries a digit" in m for m in said), said
+
+    def test_an_empty_read_still_says_that_instead(self, monkeypatch,
+                                                   tmp_path):
+        """The two emptinesses are different and the log has to tell them
+        apart: one is a page the reader found and the gate refused."""
+        probe = TestReadReportsItsVerdict()
+        got, _, said = probe._read(monkeypatch, tmp_path, [])
+        assert got is None
+        assert any("no usable words" in m for m in said), said
+        assert not any("carries a digit" in m for m in said), said
+
+
+class TestTheCaptureHoldsEveryWordItKeeps:
+    """A word outside the clip still has a box pointing at the page.
+
+    Kept, it is erased around and rendered against pixels the image does not
+    contain. `_clip` cuts on both axes: it caps the height at `MAX_CAPTURE`,
+    which is where ImageMagick refuses an image, and it fixes x at 0 with
+    the width at the viewport, so a horizontally overflowing page puts words
+    past the right edge.
+    """
+
+    def test_a_word_below_the_capture_is_dropped(self, monkeypatch, tmp_path):
+        from redactor import dom
+
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(["near", "far"])
+        raw[1]["y"] = dom.MAX_CAPTURE + 5_000
+        got, _, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        assert [w.text for w in got.words] == ["near"]
+        assert any("outside the capture" in m for m in said), said
+
+    def test_a_word_past_the_right_edge_is_dropped(self, monkeypatch,
+                                                   tmp_path):
+        """The half that was never asked. A wide `pre` is the ordinary way to
+        get one, and `render.column` has no x clamp to catch it."""
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(["inside", "beyond"])
+        raw[1]["x"] = 4_000
+        got, _, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        assert [w.text for w in got.words] == ["inside"]
+        assert any("outside the capture" in m for m in said), said
+
+    def test_a_page_entirely_outside_the_capture_says_so(self, monkeypatch,
+                                                         tmp_path):
+        """Reachable on the x axis only, which is worth saying.
+
+        `_clip` takes its top and bottom from the words themselves, so a
+        page cannot fall below its own clip however tall it is: the clip
+        follows it down and only the spread past `MAX_CAPTURE` is lost. The
+        width is fixed at the viewport whatever the words do, so a page laid
+        out entirely to the right of it loses everything.
+        """
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(["alpha", "beta"])
+        for w in raw:
+            w["x"] = 4_000
+        got, _, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is None
+        assert any("outside the capture" in m for m in said), said
+
+
+class TestTheSectionCapMatchesTheEnumerator:
+    """`SECTION_CAP` is the enumerator's own ceiling, copied.
+
+    The reader does not otherwise know the enumerator exists, so the figure
+    lives in `dom` rather than being imported across that line. Copied
+    figures drift, and this one decides whether a page is read whole, so a
+    change to either without the other fails here.
+    """
+
+    def test_the_two_caps_are_the_same_number(self):
+        from redactor import dom
+        from redactor.candidates import Space
+
+        assert dom.SECTION_CAP == Space.MAX_WORDS
+
+
+class TestAPageTheEnumeratorCanReadIsReadWhole:
+    """Drawing a section below the cap threw away a choice for nothing.
+
+    The candidate space is roughly exponential in the words available, so a
+    956-word page cut to 186 lost most of the poems it could make. Below the
+    cap the enumerator reads the whole pool anyway, so there is no maximum
+    being implied and nothing to sample.
+    """
+
+    def test_a_page_under_the_cap_keeps_every_section(self):
+        from redactor import dom
+
+        pool = [{"t": "word", "chrome": False, "sec": i // 160}
+                for i in range(960)]
+        assert len(pool) < dom.SECTION_CAP, "the fixture must fit the cap"
+        assert len(dom._a_section(pool)) == 960
+        assert len({w["sec"] for w in dom._a_section(pool)}) == 6
+
+    def test_a_page_over_the_cap_still_draws_one(self):
+        """The case the draw was written for. Above the cap the words past it
+        are rendered and then truncated, so drawing a section beats cutting
+        at whatever word the truncation lands on."""
+        import random
+
+        from redactor import dom
+
+        pool = []
+        for sec in range(6):
+            pool += [{"t": "word", "chrome": False, "sec": sec}
+                     for _ in range(dom.SECTION_CAP // 2)]
+        assert len(pool) >= dom.SECTION_CAP
+        drawn = dom._a_section(pool, random.Random(1))
+        assert len(drawn) < len(pool), "the page was not drawn from"
+        assert len({w["sec"] for w in drawn}) == 1, "the draw took two sections"
+
+    def test_the_boundary_falls_on_the_cap(self):
+        """Nothing else pins which side of the comparison the cap sits on."""
+        from redactor import dom
+
+        under = [{"t": "w", "chrome": False, "sec": i % 6}
+                 for i in range(dom.SECTION_CAP - 1)]
+        at = [{"t": "w", "chrome": False, "sec": i % 6}
+              for i in range(dom.SECTION_CAP)]
+        assert len(dom._a_section(under)) == len(under), "read whole below"
+        assert len(dom._a_section(at, __import__("random").Random(1))) < len(at)

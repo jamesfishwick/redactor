@@ -41,6 +41,70 @@ EXTRACT = r"""() => {
     '[class*=paywall i]', '[class*=modal i]', '[class*=popup i]',
     '[class*=banner i]', '[class*=notice i]',
   ].join(',');
+  // A control is not prose, and the article marker cannot refuse one: a
+  // button sits inside the article container, so it is inside the marked
+  // box. Its label reads like a word and behaves like a word, and a BBC
+  // share row put "Save" into the pool from inside a <button
+  // aria-label="Save"> on a page whose article uses the same word. No page
+  // writes its article inside a button.
+  const CONTROL = 'button,select,option,label,summary,[role=button],[role=tab]';
+  // Hosts a "follow us" trailer links to. The trailer is an ordinary <p>
+  // inside the article, so it matches no furniture selector and the article
+  // marker keeps it. Two or more distinct platforms in one row is a share
+  // row rather than a sentence that happens to name a website.
+  const SOCIAL = ['facebook.', 'twitter.', '//x.com', 'instagram.', 'tiktok.',
+                  'youtube.', 'youtu.be', 'linkedin.', 'whatsapp.', 'wa.me',
+                  'threads.net', 'bsky.app', 'reddit.', 'pinterest.',
+                  'snapchat.', 't.me/', 'mastodon', 'tumblr.'];
+  const BLOCK = 'p,li,ul,ol,figcaption,footer,div,h1,h2,h3,h4,h5,h6,'
+              + 'section,article';
+  const WORDCH = /[\p{L}\p{N}]/u;
+  // Whether a block shows a word that is not a link's label. A share row
+  // shows none: everything in it is something to click. A sentence that
+  // happens to link to a platform shows the prose around the link.
+  const showsProse = (el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n, out = '';
+    while ((n = w.nextNode())) {
+      const link = n.parentElement && n.parentElement.closest('a');
+      if (link && el.contains(link)) continue;
+      out += n.nodeValue;
+    }
+    return WORDCH.test(out);
+  };
+  // The platforms a block links to. `own` drops the links inside its child
+  // blocks, which belong to those children rather than to it.
+  const hosts = (block, own) => {
+    const hit = new Set();
+    for (const a of block.querySelectorAll('a[href]')) {
+      if (own && a.parentElement.closest(BLOCK) !== block) continue;
+      const h = a.getAttribute('href').toLowerCase();
+      for (const s of SOCIAL) if (h.includes(s)) hit.add(s);
+    }
+    return hit;
+  };
+  const socialRow = (el) => {
+    let block = el.closest(BLOCK);
+    if (!block) return false;
+    // A block with prose of its own is judged on its own links. `closest`
+    // climbs, so a heading or a bare run of prose resolves to the wrapper
+    // div, and a wrapper on a news page holds the share row as well as the
+    // body. Counting the row's links against it took a measured 23 of 23
+    // words as furniture, headline included.
+    if (showsProse(block)) return hosts(block, true).size >= 2;
+    // Nothing here but link labels, so the row may be wider than this
+    // block. Climb while that holds, because a row built as <ul><li><a>
+    // puts one platform in each <li> and matched nothing when the innermost
+    // block had the last word. A row of one <div> per icon escaped the same
+    // way. The climb stops at the first block showing prose, which is what
+    // keeps it inside the row.
+    while (block.parentElement) {
+      const up = block.parentElement.closest(BLOCK);
+      if (!up || showsProse(up)) break;
+      block = up;
+    }
+    return hosts(block, false).size >= 2;
+  };
   const out = [];
   const HEADING = new Set(['H1','H2','H3','H4','H5','H6']);
   let section = 0;
@@ -56,7 +120,8 @@ EXTRACT = r"""() => {
     if (style.visibility === 'hidden' || style.display === 'none') continue;
     const marked = document.querySelector('[data-redactor-article]');
     const outside = marked && !parent.closest('[data-redactor-article]');
-    const furniture = outside || !!parent.closest(CHROME);
+    const furniture = outside || !!parent.closest(CHROME)
+                      || !!parent.closest(CONTROL) || socialRow(parent);
     // One rect per line the node wraps onto, which is the line box the
     // layout engine used. A word's own box is its glyphs. The line box is
     // what decides where the next line starts, and telling two lines apart
@@ -336,7 +401,7 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 "`playwright install chromium`.")
         return None
 
-    from .source import Word
+    from .source import Word, normalize_ok
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--no-sandbox"])
@@ -362,6 +427,24 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             raw = page.evaluate(EXTRACT)
             title = page.title()
             kept, rescued, named = _choose(raw, body_only, section, rng)
+            # The same gate the OCR path applies, which this one never did.
+            # `prosody` counts syllables from letters, so a token carrying a
+            # digit is worth none: "2026" counted zero and "52-year-old"
+            # counted two, and one published tanka's second line read
+            # "grandmother's 52-year-old Christmas" at a counted seven
+            # against a spoken ten. A token worth zero can also be inserted
+            # anywhere in a line at no cost, so the draw has an active
+            # reason to prefer one.
+            #
+            # Applied after `_choose` rather than inside `EXTRACT`, so the
+            # wall and challenge checks below still see the page as it
+            # reads. A numeral is not furniture, and dropping it earlier
+            # would spend the eighty-word window `is_wall` gets.
+            countable = [w for w in kept if normalize_ok(w["t"])]
+            if log and len(countable) < len(kept):
+                log(f"{len(kept) - len(countable)} of {len(kept)} words "
+                    f"carry a digit and cannot be counted, so they are "
+                    f"dropped")
             if verdict is not None:
                 verdict.named = named
             # Both verdicts are about the page, so both are asked of the
@@ -413,46 +496,70 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             if verdict is not None:
                 verdict.refused = refused
                 verdict.walled = walled
-            if refused or walled or not kept:
+            if refused or walled or not countable:
                 if log:
                     log("this reads as the wrong page, so it is refused"
                         if refused else
                         "this is a wall standing in for the article, so the "
                         "read is dropped" if walled else
-                        "the page gave no usable words")
+                        # Separated from an empty read, because a page whose
+                        # every token carries a digit is a page the reader
+                        # found and the gate refused. A Cyrillic, Greek or
+                        # CJK page empties the same way, and this exit used
+                        # to return None with nothing in the log.
+                        "every word the page gave carries a digit or no "
+                        "letter at all, so none of them can be counted"
+                        if kept else "the page gave no usable words")
                 browser.close()
                 return None
-            # Logged after the refusal, not before it. Announcing words as
-            # kept and then discarding them two lines later described a read
-            # that did not happen.
-            if rescued and log:
-                log(f"every one of {len(raw)} words matched the furniture "
-                    f"filter, so the {len(kept)} kept here are unverified; "
-                    f"this may be a consent wall rather than the page")
             if log and not section and len(kept) < len(raw):
                 # Which part of a long page was drawn, so a reader can ask
                 # for a different one by name instead of guessing why the
                 # poem came from where it did.
                 head = " ".join(w["t"] for w in kept[:7])
                 log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
-            clip = _clip(kept, width)
+            clip = _clip(countable, width)
             page.screenshot(path=str(png), full_page=True, clip=clip)
-        except Exception:  # noqa: BLE001 - a browser fails unpredictably
+        except Exception as e:  # noqa: BLE001 - a browser fails unpredictably
+            # Said rather than swallowed. This was the one exit in `read`
+            # that returned None with nothing in the log, so a page that
+            # failed at the screenshot was indistinguishable from one with
+            # no words in it, and the two want different fallbacks.
+            if log:
+                log(f"the capture failed after the page was read: {e}")
             browser.close()
             return None
         browser.close()
 
+    inside = _within(countable, clip)
+    if not inside:
+        if log:
+            log(f"all {len(countable)} words sit outside the capture, "
+                f"so there is nothing to erase against")
+        return None
+    if log and len(inside) < len(countable):
+        log(f"{len(countable) - len(inside)} words of {len(countable)} fall "
+            f"outside the capture and are dropped")
+
+    # Logged after every filter, not before them. Announcing words as kept
+    # and then discarding them described a read that did not happen, which
+    # was true of the refusal below it once and of the digit gate and the
+    # capture clamp after that. The count a caller is told is unverified has
+    # to be the count it is holding.
+    if rescued and log:
+        log(f"every one of {len(raw)} words matched the furniture filter, "
+            f"so the {len(inside)} kept here are unverified; this may be a "
+            f"consent wall rather than the page")
+
     words, sections = [], []
-    for w in kept:
+    for w, line in zip(inside, _line_ids(inside), strict=True):
         words.append(Word(
             text=w["t"],
             # Boxes are reported against the page, the capture starts at the
             # clip, so positions move with it.
             left=w["x"] - clip["x"], top=w["y"] - clip["y"],
             width=w["w"], height=w["h"],
-            # Words share a line when they share a parent element and a
-            # baseline, which is what a visual run has to respect.
-            line=f"{w['tag']}-{w['y']}",
+            line=line,
             line_top=w.get("ly", w["y"]) - clip["y"],
             line_height=w.get("lh", 0),
         ))
@@ -573,11 +680,16 @@ def _named_raw(pool, start: str):
 
 # Where the enumerator stops reading. A section longer than this is rendered
 # and then truncated, so the words past it cost time and buy nothing.
+#
+# Kept here rather than imported, because the reader does not otherwise know
+# the enumerator exists and this is the only figure it would borrow.
+# `TestTheSectionCapMatchesTheEnumerator` fails if the two drift apart.
 SECTION_CAP = 15000
 
 
 def _a_section(pool, rng=None, floor: int = 150):
-    """One section of a long page, drawn rather than maximised.
+    """One section of a page too long to enumerate, drawn rather than
+    maximised.
 
     Taking the longest looks like a measurement and is a choice. Chapter 1 of
     Title 17 holds 48 sections, 22 of them long enough to erase, and the
@@ -593,10 +705,20 @@ def _a_section(pool, rng=None, floor: int = 150):
     This is the third place in this codebase where a cheap maximum stood in
     for a sample: `all()` returned the front of an enumeration, and a rhymed
     form took the first class that worked.
+
+    Only above the cap, which is the part that took a second pass. Drawing on
+    any page over 300 words threw away a choice nothing had to spend: the
+    candidate space is roughly exponential in the words available, so one
+    956-word Wikipedia page came back as 186 words and most of the poems it
+    could make never existed. Under SECTION_CAP the enumerator reads the
+    whole pool anyway, so there is nothing to sample and no maximum being
+    implied. At or above it the words past the cap are rendered and then
+    truncated, which is where drawing a section beats cutting at whatever
+    word the truncation lands on.
     """
     import random
 
-    if len(pool) < floor * 2:
+    if len(pool) < SECTION_CAP:
         return pool
     runs: dict[int, list] = {}
     for w in pool:
@@ -608,11 +730,89 @@ def _a_section(pool, rng=None, floor: int = 150):
     return (rng or random.Random()).choices(eligible, weights=weights)[0]
 
 
+# How far two words on one line box may sit apart and still be one stroke,
+# as a multiple of their own height, so the test scales with the type rather
+# than assuming a size. Measured against a real layout engine: an ordinary
+# word space runs 3 to 14 pixels at a median word height of 16 to 18, and the
+# gap between two cells of a table row was 263.
+LINE_GAP = 1.0
+
+
+def _line_ids(boxes, gap_ratio: float = LINE_GAP) -> list[str]:
+    """One id per stretch of ink a reader sees as a single line.
+
+    Contiguity is this project's whole claim to inheriting the source's
+    grammar, so what counts as one line decides which poems exist. Two
+    questions have to be answered and only one of them has an authoritative
+    answer in the DOM.
+
+    Asking the DOM got it wrong in both directions. Measured against
+    Chromium 159.0.8154.6 on the fixtures in
+    `TestALineIsTheLayoutsLineBoxAndTheGap`: an anchor inside a paragraph
+    takes its own tag, so `its` and `little` four pixels apart came back as
+    two lines, and both cells of a table row are TD on one baseline, so
+    `boats` and `asleep` 263 pixels apart came back as one.
+
+    So both questions are asked of the ink. Do these two boxes share a row,
+    and is what lies between them a space or a column. The second has no
+    answer in the DOM at all, because a space and a column gap are the same
+    fact to the layout and only the distance separates them, so the id breaks
+    at a gap wider than the type is tall. A negative gap is still a space,
+    since boxes overlap often enough to matter.
+
+    The line box is not used, and I expected to use it. `getClientRects`
+    gives the line the engine laid out, which is the authoritative answer to
+    the first question, and on seven fixtures it never changed the grouping:
+    a vertical overlap of the words' own boxes agrees with it on wrapped
+    paragraphs, table rows, inline anchors, a 28px span in 16px type, a
+    superscript, a 7px inline and a 48px drop cap. It is also per text node
+    rather than per visual line, so that 28px span reports 16..48 against its
+    neighbours' 27..45 and an equality test on it splits one line into three.
+    `Word.line_height` still carries it, because `_bands` has its own use for
+    it, and this grouping does not.
+    """
+    ids: list[str] = []
+    n = 0
+    prev = None
+    for b in boxes:
+        if prev is not None:
+            ptop, ptall, px, pw = prev
+            row = b["y"] < ptop + ptall and b["y"] + b["h"] > ptop
+            reach = max(b["h"], ptall) or 1
+            gap = b["x"] - (px + pw)
+            if not (row and -reach / 2 <= gap <= reach * gap_ratio):
+                n += 1
+        ids.append(f"r{n}")
+        prev = (b["y"], b["h"], b["x"], b["w"])
+    return ids
+
+
 def _clip(kept, width: int) -> dict:
     top = max(0, min(w["y"] for w in kept) - 60)
     bottom = max(w["y"] + w["h"] for w in kept) + 60
     return {"x": 0, "y": top, "width": width,
             "height": min(bottom - top, MAX_CAPTURE)}
+
+
+def _within(kept, clip) -> list:
+    """The words the capture actually holds.
+
+    A word outside the clip still has a box, and the box still points at
+    somewhere on the page, so it would be kept, erased around, and rendered
+    against pixels the image does not contain.
+
+    Both axes, because the clip cuts on both. `MAX_CAPTURE` caps the height
+    at 30,000px, which is where ImageMagick refuses an image, so the bottom
+    of a very long page falls outside. And the clip fixes x at 0 with the
+    width at the viewport, so whatever a horizontally overflowing page puts
+    past the right edge falls outside too. A wide `pre` is the ordinary way
+    to get one.
+    """
+    floor_ = clip["y"] + clip["height"]
+    right = clip["x"] + clip["width"]
+    return [w for w in kept
+            if w["y"] >= clip["y"] and w["y"] + w["h"] <= floor_
+            and w["x"] >= clip["x"] and w["x"] + w["w"] <= right]
 
 
 def named_section(read: Read, start: str, cap: int = 4000):
