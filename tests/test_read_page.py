@@ -9,6 +9,7 @@ and pin what each reader is allowed to undo.
 from __future__ import annotations
 
 import io
+import random
 
 import pytest
 
@@ -667,6 +668,59 @@ class TestARefusalIsReportedNotSwallowed:
         assert not any("gave 0 words" in m for m in said)
 
 
+class TestARefusalIsAboutThePageNotTheDraw:
+    """`refused` was decided on whatever section `_choose` drew.
+
+    `walled` was too until the wall guard moved to the whole document.
+    The expensive verdict stayed behind, and a refusal stops every reader,
+    so the asymmetry ran the wrong way.
+
+    Measured on the fixture below: the draw found the challenge wording on
+    0 of 40 seeds, because `_a_section` has a 150-word floor and the
+    section carrying it holds eight words. So `read` came back unrefused
+    and `read_page` handed the url to Steel, which is the one thing a
+    challenge is supposed to prevent.
+    """
+
+    def _page(self):
+        def part(text, sec):
+            return [{"t": t, "x": 10, "y": i * 20, "w": 40, "h": 12,
+                     "chrome": False, "tag": "P", "sec": sec}
+                    for i, t in enumerate(text.split())]
+        # The wording sits in a short section, the way a block page puts
+        # its headline above two long explanatory ones.
+        return (part("Sorry you have been blocked from this website", 0)
+                + part("Why have I been stopped here and what the operator "
+                       "can do about it " * 20, 1)
+                + part("You can email the site owner to let them know you "
+                       "were prevented from reading " * 20, 2))
+
+    def test_the_draw_cannot_reach_the_wording(self):
+        # The premise. Without it the test below passes on a page where
+        # every draw happens to carry the challenge.
+        import random
+        raw = self._page()
+        drawn = set()
+        for seed in range(20):
+            kept, rescued, _ = dom._choose(raw, True, "", random.Random(seed))
+            drawn.add(dom.is_challenge([w["t"] for w in kept],
+                                       consent=rescued))
+        assert drawn == {False}, (
+            "the draw reaches the wording here, so this fixture cannot "
+            "show the difference")
+
+    def test_every_draw_still_refuses_the_page(self, monkeypatch, tmp_path):
+        import random
+        probe = TestReadReportsItsVerdict()
+        raw = self._page()
+        for seed in range(8):
+            _, verdict, _ = probe._read(monkeypatch, tmp_path, raw,
+                                        rng=random.Random(seed))
+            assert verdict.refused, (
+                f"seed {seed} drew a section with no challenge wording in "
+                f"it and the page went unrefused")
+
+
 class TestAChallengeOutranksAWall:
     """A page can say both things at once, and the two cost differently.
 
@@ -726,6 +780,40 @@ class TestTheWallGuardReadsPastTheFurniture:
         got, verdict, _ = probe._read(monkeypatch, tmp_path, raw)
         assert verdict.walled, "the wall sits past the nav and still counts"
         assert got is None, "a walled read hands back nothing"
+
+    CHECK = ("Just", "a", "moment", "while", "the", "site", "checks",
+             "your", "browser", "before", "you", "can", "continue")
+
+    def test_a_long_nav_does_not_hide_the_challenge(
+            self, monkeypatch, tmp_path):
+        """The twin of the wall case above, for the refusal.
+
+        The wall had this test and the refusal did not, so judging the
+        challenge on unfiltered words passed the whole suite: an
+        interstitial behind a long nav came back read, and a poem went out
+        built from a page that had declined the read.
+        """
+        probe = TestReadReportsItsVerdict()
+        raw = (raw_words(["Menu"] * 100, chrome=True, tag="NAV")
+               + raw_words(self.CHECK))
+        assert len(raw) - len(self.CHECK) > 80, "nav must outlast the window"
+        assert not dom.is_challenge([w["t"] for w in raw]), \
+            "unfiltered, the nav must hide it, or this tests nothing"
+        got, verdict, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert verdict.refused, "the challenge sits past the nav and counts"
+        assert got is None, "a refused read hands back nothing"
+
+    def test_a_page_with_no_challenge_behind_its_nav_still_reads(
+            self, monkeypatch, tmp_path):
+        # The other side, so "always refused" cannot pass for a fix.
+        probe = TestReadReportsItsVerdict()
+        body = ("The court weighed the publisher against the archive and "
+                "found for neither of them in the end ") * 6
+        raw = (raw_words(["Menu"] * 100, chrome=True, tag="NAV")
+               + raw_words(body.split()))
+        got, verdict, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert not verdict.refused
+        assert got is not None and got.words
 
     def test_a_page_with_no_wall_behind_its_nav_still_reads(
             self, monkeypatch, tmp_path):
@@ -1105,6 +1193,71 @@ EARNEST_TEXT = ("The court weighed the legitimate interest of the publisher "
                 "against the reader's expectation of privacy and found for "
                 "neither side without further argument")
 EARNEST = EARNEST_TEXT.split()
+
+
+class TestTheConsentGuardWatchesWhatGetsPublished:
+    """CONSENT is asked of the drawn section, where CHALLENGE takes the
+    document.
+
+    A rescued page is one the furniture filter emptied, which is more often
+    the filter over-reaching than a page with no body. Those pages are
+    ordinary articles whose wrapper tripped a substring selector, and an
+    ordinary ad-funded article carries a consent bar somewhere in its DOM.
+    Asked of the document, the guard refuses every one of them.
+    """
+
+    BAR_TEXT = ("we and our 1438 partners store and access personal data "
+                "on your device manage options")
+    BODY_TEXT = ("i kept the receipt for a year because it felt like proof "
+                 "that the afternoon had happened at all and not only in "
+                 "the version i told afterwards")
+    BAR = BAR_TEXT.split()
+    BODY = BODY_TEXT.split()
+
+    def _page(self, sections: int):
+        """Every word furniture, so the filter empties and the rescue fires.
+
+        `_a_section` draws one section with weight by length, and returns
+        the whole pool when only one run clears its floor. So a one-section
+        page cannot tell the two scopes apart: the drawn words and the
+        document are then the same list.
+        """
+        raw, y = [], 0
+        for sec in range(sections):
+            words = (self.BODY * 12)[:200]
+            if sec == sections - 1:
+                words = (self.BODY * 12)[:180] + self.BAR
+            for t in words:
+                raw.append({"t": t, "x": 10, "y": y, "w": 40, "h": 12,
+                            "chrome": True, "tag": "P", "sec": sec})
+                y += 20
+        return raw
+
+    def test_a_bar_outside_the_drawn_section_does_not_refuse_the_page(
+            self, monkeypatch, tmp_path):
+        raw = self._page(3)
+        assert dom.is_consent([w["t"] for w in raw]), \
+            "the document must trip CONSENT, or this tests nothing"
+        probe = TestReadReportsItsVerdict()
+        read = sum(
+            1 for seed in range(12)
+            if probe._read(monkeypatch, tmp_path, raw,
+                           rng=random.Random(seed))[0] is not None)
+        assert read > 0, ("every draw was refused over a bar the drawn "
+                          "section never held")
+
+    def test_a_bar_inside_the_drawn_section_still_refuses(
+            self, monkeypatch, tmp_path):
+        """The other side, so "never refuse" cannot pass for a fix.
+
+        One section, so the draw is the whole page and the bar is in it.
+        """
+        raw = self._page(1)
+        probe = TestReadReportsItsVerdict()
+        got, verdict, _ = probe._read(monkeypatch, tmp_path, raw,
+                                      rng=random.Random(0))
+        assert verdict.refused
+        assert got is None
 
 
 class TestTheConsentListIsKeyedToTheFilterInsideRead:
