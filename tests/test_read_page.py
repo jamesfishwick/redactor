@@ -51,7 +51,6 @@ def readers(monkeypatch, tmp_path):
 class TestReadPage:
     def test_a_good_dom_read_never_reaches_ocr(self, readers, tmp_path):
         readers["dom"] = words(200, "d")
-        readers["ocr"] = words(999, "o")   # would win if it were consulted
         got, shot = dom.read_page("u", tmp_path / "p.png", least=120)
         assert next(w.text for w in got) == "d0"
         assert shot == tmp_path / "p.png"
@@ -62,13 +61,11 @@ class TestReadPage:
         # only way to return anything here would be DOM words against the
         # screenshot OCR just wrote over them.
         readers["dom"] = words(50, "d")
-        readers["ocr"] = words(30, "o")
         assert dom.read_page("u", tmp_path / "p.png", least=120) is None
 
     def test_a_thin_page_passes_when_the_caller_allows_it(self, readers,
                                                            tmp_path):
         readers["dom"] = words(50, "d")
-        readers["ocr"] = words(30, "o")
         got, shot = dom.read_page("u", tmp_path / "p.png", least=20)
         assert len(got) == 50
         assert shot == tmp_path / "p.png"
@@ -76,20 +73,8 @@ class TestReadPage:
     def test_neither_reader_answering_is_not_an_erasure(self, readers,
                                                         tmp_path):
         readers["dom"] = None
-        readers["ocr"] = []
         assert dom.read_page("u", tmp_path / "p.png", least=20) is None
 
-    def test_read_page_honours_the_challenge_predicate(
-            self, readers, monkeypatch, tmp_path):
-        # Named for the plumbing, because that is all it can show: it stubs
-        # out the predicate that decides. Whether the real list matches a
-        # real interstitial is `TestEveryPhraseCarriesAPage`, which exists
-        # because this test's old name hid a phrase that matched nothing.
-        readers["dom"] = None
-        readers["ocr"] = [Word(t) for t in
-                          ["Verifying", "you", "are", "human", "This", "may", "take", "a", "few", "seconds"]]
-        monkeypatch.setattr(dom, "is_challenge", lambda ws, **k: True)
-        assert dom.read_page("u", tmp_path / "p.png", least=1) is None
 
 
 class TestRankerSaysWhy:
@@ -389,21 +374,22 @@ class TestChromeFilterCannotEmptyThePage:
     def test_an_all_chrome_page_is_kept_rather_than_dropped(self):
         from redactor import dom
         raw = [{"t": f"w{i}", "chrome": True, "sec": 0} for i in range(40)]
-        kept, rescued = dom._choose(raw, True, "")
+        kept, rescued, named = dom._choose(raw, True, "")
         assert len(kept) == 40
         assert rescued, "the caller must be told these are unverified"
+        assert named is False, "no section was asked for"
 
     def test_furniture_is_still_dropped_when_something_remains(self):
         from redactor import dom
         raw = ([{"t": "nav", "chrome": True, "sec": 0}]
                + [{"t": f"w{i}", "chrome": False, "sec": 0} for i in range(5)])
-        kept, rescued = dom._choose(raw, True, "")
+        kept, rescued, _ = dom._choose(raw, True, "")
         assert [w["t"] for w in kept] == ["w0", "w1", "w2", "w3", "w4"]
         assert not rescued
 
     def test_an_empty_read_is_still_empty(self):
         from redactor import dom
-        assert dom._choose([], True, "") == ([], False)
+        assert dom._choose([], True, "") == ([], False, False)
 
 
 class TestBaseHrefIsSafe:
@@ -557,8 +543,13 @@ class TestSteelBranchInReadPage:
         assert got is None
         assert any("keeping the DOM read" in m for m in said)
 
-    def test_a_different_title_is_refused(self, monkeypatch, tmp_path):
-        # Steel follows its own redirects, so more words can be another page.
+    def test_a_different_title_is_published_against_the_url_asked_for(
+            self, monkeypatch, tmp_path):
+        # A title comparison stood here and refused this. Steel is asked for
+        # the url `publish` records, so whatever that url serves Steel's
+        # machines is an honest answer for it, and a reader following the
+        # source link gets the same thing. Refusing it cost a correct
+        # 900-word read whose local shell had rendered "Loading...".
         from redactor import dom
 
         def steel(png):
@@ -566,8 +557,8 @@ class TestSteelBranchInReadPage:
 
         got, said = self._run(monkeypatch, tmp_path, words(50, "d"), steel,
                               least=100)
-        assert got is None, "a redirect elsewhere must not be published"
-        assert any("Elsewhere" in m for m in said)
+        assert got is not None and len(got[0]) == 300
+        assert not any("refused" in m for m in said)
 
     def test_steel_returning_nothing_says_so(self, monkeypatch, tmp_path):
         got, said = self._run(monkeypatch, tmp_path, words(5, "d"),
@@ -647,6 +638,125 @@ class TestARefusalIsReportedNotSwallowed:
         dom.read_page("u", tmp_path / "p.png", least=120, log=said.append)
         assert any("refused the page" in m for m in said)
         assert not any("gave 0 words" in m for m in said)
+
+
+class TestAChallengeOutranksAWall:
+    """A page can say both things at once, and the two cost differently.
+
+    A wall leaves the reader after it its turn, because Steel fetches from
+    its own machines and may pay its way in. A challenge stops the page,
+    because the site has declined automated access and asking again from
+    somewhere else is a way around that.
+
+    A JavaScript-gated paywall says both. Every other fixture here says
+    one, so nothing pinned which verdict wins. Measured: demoting the
+    refusal to a wall on such a page passed all 336 tests and sent the url
+    to Steel.
+    """
+
+    BOTH = ("Please", "enable", "JavaScript", "and", "cookies", "to",
+            "continue", "Subscribe", "to", "continue", "reading", "this",
+            "article", "and", "support", "our", "journalism")
+
+    def test_a_page_carrying_both_is_refused_and_not_merely_walled(
+            self, monkeypatch, tmp_path):
+        # The premise. Without it the fixture could carry one signal and
+        # the assertion below would hold for the wrong reason.
+        assert dom.is_challenge(list(self.BOTH)), "fixture must read challenge"
+        assert dom.is_wall(list(self.BOTH)), "and must read wall"
+
+        probe = TestReadReportsItsVerdict()
+        got, verdict, _ = probe._read(monkeypatch, tmp_path,
+                                      raw_words(self.BOTH))
+        assert verdict.refused, (
+            "the challenge has to outrank the wall, or the url goes to a "
+            "third party after this browser was declined")
+        assert got is None
+
+
+class TestTheWallGuardReadsPastTheFurniture:
+    """The window is eighty words and a masthead spends them.
+
+    `EXTRACT` returns the document in reading order with `chrome` as a
+    flag rather than a filter, so a page opens with its skip-link, nav and
+    cookie bar. Handing that straight to `is_wall` meant the furniture
+    used the window up. Measured on a nav of plain words ahead of
+    "Subscribe to continue reading": 76 words still finds the wall, 77
+    does not. `is_challenge` documents the same failure and is handed the
+    filtered words for it.
+    """
+
+    GATE = ("Subscribe", "to", "continue", "reading", "this", "article",
+            "and", "support", "the", "journalism", "that", "makes", "it")
+
+    def test_a_long_nav_does_not_hide_the_wall(self, monkeypatch, tmp_path):
+        probe = TestReadReportsItsVerdict()
+        raw = (raw_words(["Menu"] * 100, chrome=True, tag="NAV")
+               + raw_words(self.GATE))
+        # Without this the fixture never reaches the window at all and the
+        # test passes against the bug it is named for.
+        assert len(raw) - len(self.GATE) > 80, "nav must outlast the window"
+        got, verdict, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert verdict.walled, "the wall sits past the nav and still counts"
+        assert got is None, "a walled read hands back nothing"
+
+    def test_a_page_with_no_wall_behind_its_nav_still_reads(
+            self, monkeypatch, tmp_path):
+        # The other side, so "always walled" cannot pass for a fix.
+        probe = TestReadReportsItsVerdict()
+        body = ("The court weighed the publisher against the archive and "
+                "found for neither of them in the end ") * 6
+        raw = (raw_words(["Menu"] * 100, chrome=True, tag="NAV")
+               + raw_words(body.split()))
+        got, verdict, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert not verdict.walled
+        assert got is not None and got.words
+
+
+class TestTheDomsOwnSubstitutionIsNotSilent:
+    """`read` wrote `named` and `read_page` read it only for Steel.
+
+    A section asked for by name and not found sends `_choose` to draw some
+    other section. The DOM's draw happens first and wins on word count, so
+    it went out with no log line at all. Steel's was already held to this.
+    """
+
+    def test_a_drawn_section_is_set_aside_and_said_so(self, readers,
+                                                      tmp_path, monkeypatch):
+        asked = []
+        monkeypatch.setattr(dom, "via_steel",
+                            lambda url, log=None: asked.append(url))
+
+        def fake_read(url, png, **kw):
+            verdict = kw.get("verdict")
+            if verdict is not None:
+                verdict.named = False      # drew a section, did not find it
+            return dom.Read(words(400, "d"), str(png), "T", [])
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        said = []
+        got = dom.read_page("u", tmp_path / "p.png", least=120,
+                            section="§ 512", log=said.append)
+        assert got is None, "a drawn section answers a different question"
+        assert asked == ["u"], "steel may have the section this browser lacks"
+        assert any("drew a section" in m for m in said)
+
+    def test_a_found_section_goes_out_untouched(self, readers, tmp_path,
+                                                monkeypatch):
+        monkeypatch.setattr(dom, "via_steel", lambda url, log=None: None)
+
+        def fake_read(url, png, **kw):
+            verdict = kw.get("verdict")
+            if verdict is not None:
+                verdict.named = True
+            return dom.Read(words(400, "d"), str(png), "T", [])
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        said = []
+        got = dom.read_page("u", tmp_path / "p.png", least=120,
+                            section="§ 512", log=said.append)
+        assert got is not None and len(got[0]) == 400
+        assert not any("drew a section" in m for m in said)
 
 
 class TestConsentWordingOnlyCountsWhenUnverified:
@@ -801,7 +911,7 @@ class TestReadReportsItsVerdict:
 
         return PW
 
-    def _read(self, monkeypatch, tmp_path, raw, title="A page"):
+    def _read(self, monkeypatch, tmp_path, raw, title="A page", rng=None):
         import sys
         import types
 
@@ -822,7 +932,7 @@ class TestReadReportsItsVerdict:
         verdict = dom.Verdict()
         said = []
         got = dom.read("https://e.com/p", tmp_path / "p.png",
-                       verdict=verdict, log=said.append)
+                       verdict=verdict, log=said.append, rng=rng)
         return got, verdict, said
 
     def test_an_ordinary_page_is_neither_refused_nor_unverified(
@@ -935,7 +1045,6 @@ class TestSteelIsNotAskedToRouteAroundARefusal:
                             lambda url, log=None: asked.append(url))
         readers["dom"] = None
         readers["refused"] = True
-        readers["ocr"] = []
         assert dom.read_page("u", tmp_path / "p.png", least=120) is None
         assert asked == []
 
@@ -949,7 +1058,6 @@ class TestSteelIsNotAskedToRouteAroundARefusal:
         monkeypatch.setattr(dom, "via_steel", steel)
         readers["dom"] = None
         readers["refused"] = False
-        readers["ocr"] = []
         dom.read_page("u", tmp_path / "p.png", least=120)
         assert asked == ["u"], "this is the case Steel exists for"
 
@@ -991,6 +1099,9 @@ class TestTheConsentListIsKeyedToTheFilterInsideRead:
         assert got is None
 
 
+APPEAL_TEXT = "subscribe to continue reading"
+APPEAL = APPEAL_TEXT.split()
+
 ESSAY_TEXT = ("The whole essay turns on one question. Not whether the "
               "machine can think, but whether you are human in any sense "
               "the word still carries.")
@@ -1019,12 +1130,14 @@ class TestSteelsRefusalCostsSteelsRead:
     parse is the log, and both now end in no words at all.
     """
 
-    def _run(self, monkeypatch, tmp_path, steel_refuses, dom_words):
+    def _run(self, monkeypatch, tmp_path, steel_refuses, dom_words,
+             steel_walled=False):
         def fake_read(url, png, **kw):
             verdict = kw.get("verdict")
             if kw.get("html") is not None:
                 if verdict is not None:
                     verdict.refused = steel_refuses
+                    verdict.walled = steel_walled
                 return None
             return (dom.Read(dom_words, str(png), "DOM title", [])
                     if dom_words else None)
@@ -1042,6 +1155,17 @@ class TestSteelsRefusalCostsSteelsRead:
                               dom_words=words(50, "d"))
         assert got is None
         assert any("its read is dropped" in m for m in said)
+
+    def test_a_wall_steel_met_is_not_called_unparseable_markup(
+            self, monkeypatch, tmp_path):
+        # Three causes reach the same `again is None`, and they send a
+        # reader somewhere different. A wall logged as broken markup sends
+        # whoever is triaging to Steel instead of to the paywall.
+        got, said = self._run(monkeypatch, tmp_path, steel_refuses=False,
+                              dom_words=words(50, "d"), steel_walled=True)
+        assert got is None
+        assert any("steel met the wall" in m for m in said)
+        assert not any("would not read" in m for m in said)
 
     def test_markup_that_would_not_parse_says_so_instead(
             self, monkeypatch, tmp_path):
@@ -1118,7 +1242,8 @@ class TestEveryPhraseCarriesAPage:
         # the key does any work: four samples carried a second phrase from
         # the same list, so deleting either left the parametrised case
         # passing on the other one.
-        others = [p for p in (*dom.CHALLENGE, *dom.CONSENT) if p != phrase]
+        others = [p for p in (*dom.CHALLENGE, *dom.CONSENT, *dom.WALL)
+                  if p != phrase]
         text = " ".join(page.split()).lower()
         assert phrase in text
         assert [p for p in others if p in text] == []
@@ -1214,3 +1339,325 @@ class TestTheReaderRunsWithoutALog:
 
         got = self._run(monkeypatch, tmp_path, steel)
         assert got is not None and len(got[0]) == 400
+
+
+WALL_SAMPLES = {
+    "sign in to continue reading":
+        "Sign in to continue reading this article",
+    "sign in to keep reading":
+        "Sign in to keep reading the rest of the story",
+    "log in to continue reading":
+        "Log in to continue reading the rest of this story",
+    "subscribe to continue reading":
+        "Subscribe to continue reading We hope you enjoyed your free article",
+    "this article is for subscribers":
+        "This article is for subscribers only",
+    "you have reached your article limit":
+        "You have reached your article limit for this month",
+    "create a free account to continue reading":
+        "Create a free account to continue reading",
+}
+
+
+class TestAPaywallIsNotThePageEither:
+    """The guard the title comparison was standing in for.
+
+    A paywall or a sign-in page answers with words that are not the page,
+    which is what CHALLENGE already judges. Identity was the wrong question:
+    Steel is asked for the url `publish` records, so a different edition of
+    that url is an honest answer. Whether the words are the article is the
+    question that was going unasked.
+    """
+
+    @pytest.mark.parametrize("phrase,page", sorted(WALL_SAMPLES.items()))
+    def test_a_wall_phrase_catches_the_page_that_says_it(self, phrase, page):
+        assert dom.is_wall(page.split()), phrase
+
+    @pytest.mark.parametrize("phrase,page", sorted(WALL_SAMPLES.items()))
+    def test_a_wall_is_not_a_challenge(self, phrase, page):
+        # What separates them is what the finding costs. A challenge stops
+        # every reader, and a wall stops one read.
+        assert not dom.is_challenge(page.split(), consent=True), phrase
+
+    def test_no_wall_phrase_is_added_without_a_page(self):
+        assert set(dom.WALL) == set(WALL_SAMPLES)
+
+    @pytest.mark.parametrize("phrase,page", sorted(WALL_SAMPLES.items()))
+    def test_a_page_demonstrates_only_its_own_wall_phrase(self, phrase, page):
+        others = [p for p in (*dom.CHALLENGE, *dom.CONSENT, *dom.WALL)
+                  if p != phrase]
+        text = " ".join(page.split()).lower()
+        assert phrase in text
+        assert [p for p in others if p in text] == []
+
+    @pytest.mark.parametrize("opening", [
+        # Each was refused by a shorter form of one of these phrases. A
+        # tutorial telling its reader to sign in is the kind of page this
+        # erases, so the reading verb is what keeps the phrases apart from
+        # prose.
+        "You'll need to sign in to continue, and then pick a workspace",
+        "Subscribe to read our weekly newsletter about letterpress",
+        "The library will sign in to continue its membership this year",
+        "He had reached his limit and said so plainly to everyone there",
+        "The article is for anyone who has ever set type by hand",
+    ])
+    def test_prose_the_wall_list_leaves_alone(self, opening):
+        assert not dom.is_wall(opening.split())
+
+    def test_an_appeal_below_the_fold_keeps_the_article(self):
+        # The window is the whole argument for the list: a long free
+        # article carrying a subscribe appeal in its footer is the article.
+        assert not dom.is_wall(["word"] * 100 + APPEAL)
+
+    def test_the_same_appeal_at_the_top_is_a_wall(self):
+        assert dom.is_wall(APPEAL + ["word"] * 100)
+
+
+class TestASectionAskedForByNameIsNotSubstituted:
+    """Steel answering a different question must not win on word count."""
+
+    def _run(self, monkeypatch, tmp_path, steel_found, section="§ 107"):
+        def fake_read(url, png, **kw):
+            verdict = kw.get("verdict")
+            if kw.get("html") is not None:
+                if verdict is not None:
+                    verdict.named = steel_found
+                return dom.Read(words(300, "s"), str(png), "T", [])
+            if verdict is not None:
+                verdict.named = True
+            return dom.Read(words(50, "d"), str(png), "T", [])
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        monkeypatch.setattr(dom, "via_steel", lambda url, log=None: "<html>x")
+        said = []
+        got = dom.read_page("u", tmp_path / "p.png", least=100,
+                            section=section, log=said.append)
+        return got, said
+
+    def test_a_section_absent_from_steels_markup_is_dropped(
+            self, monkeypatch, tmp_path):
+        # `_choose` draws some other section when the heading is missing,
+        # and 300 unrelated words then beat a correct narrow read of 50.
+        # The titles match here, which is why a title comparison never saw
+        # this: it is the same page.
+        got, said = self._run(monkeypatch, tmp_path, steel_found=False)
+        assert got is None or len(got[0]) == 50
+        assert any("different question" in m for m in said)
+
+    def test_a_section_steel_did_find_is_taken(self, monkeypatch, tmp_path):
+        got, said = self._run(monkeypatch, tmp_path, steel_found=True)
+        assert got is not None and len(got[0]) == 300
+        assert not any("different question" in m for m in said)
+
+    def test_with_no_section_asked_for_the_guard_is_silent(
+            self, monkeypatch, tmp_path):
+        got, _ = self._run(monkeypatch, tmp_path, steel_found=False,
+                           section="")
+        assert got is not None and len(got[0]) == 300
+
+
+class TestReadReportsWhetherItFoundTheSection:
+    """The real `read`, because the stub above sets `named` itself.
+
+    Measured: with `_choose` made to stop reporting a found section, and
+    with `read` made to stop recording it, the whole suite stayed green.
+    The section tests drive a stubbed reader, so they can only imitate the
+    signal they depend on. Same gap as the refusal verdict had.
+    """
+
+    def _read(self, monkeypatch, tmp_path, texts, section):
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(texts)
+        import sys
+        import types
+
+        written = []
+        pw = probe._fake_playwright(raw, "A page", written)
+        api = types.ModuleType("playwright.sync_api")
+        api.sync_playwright = pw
+        pkg = types.ModuleType("playwright")
+        pkg.sync_api = api
+        monkeypatch.setitem(sys.modules, "playwright", pkg)
+        monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+        verdict = dom.Verdict()
+        got = dom.read("https://e.com/p", tmp_path / "p.png",
+                       section=section, verdict=verdict)
+        return got, verdict
+
+    STATUTE = ("§ 107 Limitations on exclusive rights Fair use "
+               "Notwithstanding the provisions of sections 106 and 106A the "
+               "fair use of a copyrighted work is not an infringement")
+
+    def test_a_heading_that_is_there_is_reported_found(
+            self, monkeypatch, tmp_path):
+        got, verdict = self._read(monkeypatch, tmp_path,
+                                  self.STATUTE.split(), "§ 107")
+        assert got is not None
+        assert verdict.named is True
+
+    def test_a_heading_that_is_absent_is_reported_missing(
+            self, monkeypatch, tmp_path):
+        # A section is drawn instead, so the read succeeds and answers a
+        # different question. That is exactly what the caller has to know.
+        got, verdict = self._read(monkeypatch, tmp_path,
+                                  self.STATUTE.split(), "§ 512")
+        assert got is not None
+        assert verdict.named is False
+
+    def test_asking_for_no_section_reports_missing(
+            self, monkeypatch, tmp_path):
+        got, verdict = self._read(monkeypatch, tmp_path,
+                                  self.STATUTE.split(), "")
+        assert got is not None
+        assert verdict.named is False
+
+
+class TestAWallLeavesTheFallbacksTheirTurn:
+    """A wall stops the read that found it. A challenge stops the page.
+
+    Measured before they were told apart: a twelve-word gate shell was
+    refused as the wrong page and Steel, which had the article behind it,
+    was never asked. The reasoning that licenses stopping every reader was
+    measured on a bot challenge, where the same interstitial came back
+    through a residential proxy. A paywall is not that.
+    """
+
+    def _run(self, monkeypatch, tmp_path, dom_walled):
+        asked = []
+
+        def fake_read(url, png, **kw):
+            verdict = kw.get("verdict")
+            if kw.get("html") is None and verdict is not None:
+                verdict.walled = dom_walled
+
+        monkeypatch.setattr(dom, "read", fake_read)
+        monkeypatch.setattr(dom, "via_steel",
+                            lambda url, log=None: asked.append(url))
+        got = dom.read_page("u", tmp_path / "p.png", least=120)
+        return got, asked
+
+    def test_a_walled_dom_read_still_reaches_steel(
+            self, monkeypatch, tmp_path):
+        # The wall costs the read that met it. Steel fetches from its own
+        # machines, so it may be able to pay its way in.
+        _, asked = self._run(monkeypatch, tmp_path, dom_walled=True)
+        assert asked == ["u"], "steel may be able to pay its way in"
+
+    def test_a_challenge_still_stops_everything(self, readers, tmp_path,
+                                                monkeypatch):
+        asked = []
+        monkeypatch.setattr(dom, "via_steel",
+                            lambda url, log=None: asked.append(url))
+        readers["dom"] = None
+        readers["refused"] = True
+        assert dom.read_page("u", tmp_path / "p.png", least=120) is None
+        assert asked == []
+
+
+class TestReadTellsAWallFromAChallenge:
+    """The real `read`, because the two verdicts are decided there.
+
+    Measured: with `read` made to record a wall as a refusal, and again
+    with the wall dropped from the condition that ends the read, the whole
+    suite stayed green. The tests that cover the consequence set the
+    verdict themselves, so they can only imitate the decision they depend
+    on. Fifth time on this branch.
+    """
+
+    def _read(self, monkeypatch, tmp_path, texts):
+        probe = TestReadReportsItsVerdict()
+        return probe._read(monkeypatch, tmp_path, raw_words(texts))
+
+    def test_a_wall_is_recorded_as_a_wall_and_ends_the_read(
+            self, monkeypatch, tmp_path):
+        got, verdict, said = self._read(monkeypatch, tmp_path,
+                                        APPEAL + ["word"] * 40)
+        assert got is None, "a wall is not an article"
+        assert verdict.walled is True
+        assert verdict.refused is False, \
+            "a refusal would stop Steel, which may be able to pay its way in"
+        assert any("wall standing in" in m for m in said)
+
+    def test_a_challenge_is_recorded_as_a_refusal(
+            self, monkeypatch, tmp_path):
+        got, verdict, said = self._read(monkeypatch, tmp_path, INTERSTITIAL)
+        assert got is None
+        assert verdict.refused is True
+        assert verdict.walled is False
+        assert any("the wrong page" in m for m in said)
+
+    def test_an_article_is_neither(self, monkeypatch, tmp_path):
+        got, verdict, _ = self._read(monkeypatch, tmp_path, BODY)
+        assert got is not None
+        assert verdict.refused is False and verdict.walled is False
+
+
+class TestTheWallVerdictDoesNotDependOnTheDraw:
+    """A wall stands in front of a document, so judge the document.
+
+    `_choose` draws one section of a long page at random. Judged on the
+    draw, a five-section article whose last section opens with a subscribe
+    appeal was dropped on 5 seeds in 40 and kept on the other 35, and the
+    reader after it then published the whole page, appeal included.
+    """
+
+    def _page(self, per_section=160):
+        body = "the court weighed the argument at length and then moved on"
+        parts = [body] * 4 + ["subscribe to continue reading " + body]
+        raw = []
+        for sec, text in enumerate(parts):
+            words_ = text.split()
+            for i in range(per_section):
+                raw.append({"t": words_[i % len(words_)], "x": 10,
+                            "y": 20 * len(raw), "w": 40, "h": 12,
+                            "chrome": False, "tag": "P", "sec": sec})
+        return raw
+
+    def _draws(self, raw, seeds=range(12)):
+        """What `_choose` actually hands back, once per seed."""
+        import random
+        out = []
+        for seed in seeds:
+            kept, _, _ = dom._choose(raw, True, "", random.Random(seed))
+            out.append(tuple(w["sec"] for w in kept[:1]))
+        return out
+
+    def test_the_fixture_really_is_drawn_from(self):
+        # Without this the sweep below proves nothing: a page too short to
+        # draw from hands back every word every time, and the verdict is
+        # trivially stable. The first vacuous version of this test passed
+        # for exactly that reason.
+        raw = self._page()
+        assert len(set(self._draws(raw))) > 1, \
+            "every seed drew the same section, so there is no draw to vary"
+
+    def test_every_draw_asks_the_wall_the_same_question(self, monkeypatch,
+                                                        tmp_path):
+        """Deterministic, because the old version of this was neither.
+
+        It monkeypatched `dom.rng_for_test`, which exists nowhere, with
+        `raising=False` to keep the typo quiet, so twelve named seeds were
+        twelve unseeded draws. Comparing verdicts across draws would only
+        catch a draw-dependent guard when a draw happened to land on the
+        appeal, which is a minority of them. Recording what the guard was
+        asked catches it on the first seed instead.
+        """
+        import random
+
+        probe = TestReadReportsItsVerdict()
+        raw = self._page()
+        asked, seen = [], set()
+        real = dom.is_wall
+        monkeypatch.setattr(
+            dom, "is_wall", lambda ws: asked.append(tuple(ws)) or real(ws))
+        for seed in range(12):
+            _, verdict, _ = probe._read(monkeypatch, tmp_path, raw,
+                                        rng=random.Random(seed))
+            seen.add(verdict.walled)
+        assert len(set(asked)) == 1, (
+            "the wall guard was handed a different word list per draw, so "
+            "the verdict can move with the draw")
+        assert seen == {False}, f"the verdict moved with the draw: {seen}"
+
+    def test_a_page_that_opens_on_the_appeal_is_still_a_wall(self):
+        assert dom.is_wall(APPEAL + ["word"] * 200)
