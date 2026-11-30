@@ -327,6 +327,29 @@ class TestTheStrokeThrowsItsOwnEdgeShadow:
         assert m, "no edge shadow in the fluid filter"
         return (int(m[1]), int(m[2]), float(m[3]), m[4], float(m[5]))
 
+    def test_the_tear_amplitude_is_the_renderers_own(self):
+        """Three things are sized from this number and they have to agree.
+        It lived in two files until now: `render._drift` for the stroke
+        pad and the raster margin, and a copy here for the displacement
+        scale, which is the arithmetic that decides where a stroke ends."""
+        for unit in (0.25, 1.0, 1.67, 3.0, 5.0):
+            doc = draw(unit=unit)
+            amp = int(re.search(r'<feDisplacementMap in="SourceGraphic" '
+                                r'in2="edge" scale="(\d+)"', doc).group(1))
+            assert amp == overlay.drift(unit)
+            assert amp == render._drift(unit), "the two engines disagree"
+
+    def test_small_type_still_gets_an_amplitude(self):
+        """The floor, asserted as a number rather than against the function
+        that produced it. Comparing generated markup to its own generator
+        moves both sides together: dropping `max(3, ...)` passed the test
+        above, because `overlay.drift` fell with it.
+
+        At `text_unit`'s minimum of 0.25 the raw product is 1, and a tear
+        of one pixel does not reach past a word's own last letter."""
+        assert overlay.drift(0.25) == 3
+        assert round(0.25 * 3.0) == 1, "premise: the floor is doing the work"
+
     def test_the_shadow_falls_behind_the_fluid(self):
         dx, dy, _sd, colour, alpha = self.shadow()
         assert (dx, dy) == (1, 1)

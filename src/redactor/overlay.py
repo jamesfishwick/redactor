@@ -45,6 +45,20 @@ stops ghosting through. This is the value where a stroke still looks
 like a thin film."""
 
 
+def drift(unit: float) -> int:
+    """How far the displacement can pull a stroke's end, in pixels.
+
+    Here rather than in `render`, because this module is the one with no
+    imports to give back and both engines need the number. Three things
+    are sized from it and they have to agree: the pad inside each stroke
+    box so a frayed end still covers its own last letter, the margin
+    around the magick raster so the displacement has room to pull into,
+    and the `feDisplacementMap` scale below. A copy in each is how they
+    come apart, and there were three copies before this.
+    """
+    return max(3, round(unit * 3.0))
+
+
 def _turbulence(kind: str, freq: str, octaves: int, seed: int,
                 out: str) -> str:
     return (f'<feTurbulence type="{kind}" numOctaves="{octaves}" '
@@ -149,9 +163,16 @@ def fluid_filter(tag: str, seed: int, unit: float, pitch: int,
                  shadow: str) -> str:
     """Tear the stroke's edges and thin it where the brush was drying.
 
-    Alpha only. The fluid's colour is the `fill` on the rects, so nothing
-    here can shift it off the tone `fluid_color` mixed, and the invariant
-    that the fluid is never darker than the paper survives the filter.
+    The alpha chain leaves the colour alone. The fluid's tone is the
+    `fill` on the rects, so nothing between here and the output can shift
+    it off what `fluid_color` mixed.
+
+    The drop shadow at the end is the one deliberate exception, and it is
+    colour the filter introduces. Measured on a cut across a stroke's
+    bottom edge: fluid at (255, 254, 247), the shadow row at
+    (230, 228, 215), paper at (250, 250, 240). So a pixel the filter adds
+    does go darker than the paper, outside the mark rather than under it,
+    which is what makes the mark visible on a white page.
 
     `feDisplacementMap` takes one `scale` for both axes, and a stroke's end
     wanders sideways much further than up and down. So the anisotropy goes
@@ -164,7 +185,7 @@ def fluid_filter(tag: str, seed: int, unit: float, pitch: int,
     end retreating inside its own word.
     """
     x, y, w, h = box
-    amp = max(3, round(unit * 3.0))
+    amp = drift(unit)
     return (
         f'<filter id="fluid-{tag}" filterUnits="userSpaceOnUse" '
         f'x="{x}" y="{y}" width="{w}" height="{h}" {LINEAR}>'

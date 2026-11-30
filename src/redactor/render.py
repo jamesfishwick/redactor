@@ -640,7 +640,7 @@ def _drift(unit: float) -> int:
     to pull into. Measured once as a duplicated expression, which is how
     they would drift apart.
     """
-    return max(3, round(unit * 3.0))
+    return overlay.drift(unit)
 
 
 def _stroke_boxes(words, keep: list[int], size: tuple[int, int],
