@@ -667,6 +667,59 @@ class TestARefusalIsReportedNotSwallowed:
         assert not any("gave 0 words" in m for m in said)
 
 
+class TestARefusalIsAboutThePageNotTheDraw:
+    """`refused` was decided on whatever section `_choose` drew.
+
+    `walled` was too until the wall guard moved to the whole document.
+    The expensive verdict stayed behind, and a refusal stops every reader,
+    so the asymmetry ran the wrong way.
+
+    Measured on the fixture below: the draw found the challenge wording on
+    0 of 40 seeds, because `_a_section` has a 150-word floor and the
+    section carrying it holds eight words. So `read` came back unrefused
+    and `read_page` handed the url to Steel, which is the one thing a
+    challenge is supposed to prevent.
+    """
+
+    def _page(self):
+        def part(text, sec):
+            return [{"t": t, "x": 10, "y": i * 20, "w": 40, "h": 12,
+                     "chrome": False, "tag": "P", "sec": sec}
+                    for i, t in enumerate(text.split())]
+        # The wording sits in a short section, the way a block page puts
+        # its headline above two long explanatory ones.
+        return (part("Sorry you have been blocked from this website", 0)
+                + part("Why have I been stopped here and what the operator "
+                       "can do about it " * 20, 1)
+                + part("You can email the site owner to let them know you "
+                       "were prevented from reading " * 20, 2))
+
+    def test_the_draw_cannot_reach_the_wording(self):
+        # The premise. Without it the test below passes on a page where
+        # every draw happens to carry the challenge.
+        import random
+        raw = self._page()
+        drawn = set()
+        for seed in range(20):
+            kept, rescued, _ = dom._choose(raw, True, "", random.Random(seed))
+            drawn.add(dom.is_challenge([w["t"] for w in kept],
+                                       consent=rescued))
+        assert drawn == {False}, (
+            "the draw reaches the wording here, so this fixture cannot "
+            "show the difference")
+
+    def test_every_draw_still_refuses_the_page(self, monkeypatch, tmp_path):
+        import random
+        probe = TestReadReportsItsVerdict()
+        raw = self._page()
+        for seed in range(8):
+            _, verdict, _ = probe._read(monkeypatch, tmp_path, raw,
+                                        rng=random.Random(seed))
+            assert verdict.refused, (
+                f"seed {seed} drew a section with no challenge wording in "
+                f"it and the page went unrefused")
+
+
 class TestAChallengeOutranksAWall:
     """A page can say both things at once, and the two cost differently.
 
