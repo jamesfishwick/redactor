@@ -11,8 +11,9 @@ precise box, and `closest('nav, footer, ...')` says whether the word is page
 furniture rather than prose. On one page that read 605 words, split 487 body to
 118 chrome, against 358 from OCR of the same page.
 
-OCR still earns its place on an image of text, where there is no DOM to ask.
-It does not earn it here.
+A page whose text is an image has no DOM to ask and is out of scope. Reading
+it needs pixels, and the sieve that keeps furniture out of a pixel read wants
+article text the page does not have.
 """
 
 from __future__ import annotations
@@ -122,11 +123,10 @@ class Verdict:
     """Why a read ended as it did, for a caller that is about to try again.
 
     A page the browser refused and a page it could not read both come back
-    as None, and the difference decides whether a second reader may publish.
-    OCR exists for the page the DOM could not read. It must not become a way
-    around the page the DOM refused, which is the same pixels read by a
-    worse tool.
-
+    as None, and the difference decides whether the reader after it may
+    publish. Steel exists for the page this browser could not read. It must
+    not become a way around the page this browser refused, which is the
+    same site asked again from different machines.
     """
 
     refused: bool = False
@@ -181,10 +181,10 @@ CHALLENGE = (
 # rather than interstitial boilerplate: an article about privacy law says
 # "legitimate interest" and a finance page says "manage options", and judged
 # against every read they refused ordinary prose. They apply wherever the
-# words reaching this were not furniture-filtered, which is the rescue branch
-# in `_choose` and every OCR read: OCR reads the screenshot, so it takes the
-# nav, the footer and any overlay along with the page whatever the DOM
-# decided about them.
+# words reaching this were not furniture-filtered, which is the rescue
+# branch in `_choose`: when the filter takes every word it is more often
+# the filter over-reaching than a page with no body, so the words are kept
+# and the caller is told they are unverified.
 # Matched against the wording the IAB framework actually produces. "We and
 # our partners" never appears, because the count is interpolated into it
 # ("We and our 1,438 partners"), and "store and access information" misses
@@ -298,9 +298,9 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        # Worth distinguishing from a page that would not read. Without this
-        # the whole DOM path vanishes and the caller falls back to OCR, which
-        # is the slower reader giving worse words, and says nothing about why.
+        # Worth distinguishing from a page that would not read. Without
+        # this the whole reader vanishes and the caller is left with Steel
+        # or with nothing, and nothing says why.
         if log:
             log("playwright is not installed, so the DOM cannot be read. "
                 "Install it with `uv sync --extra browser` and "
@@ -337,19 +337,34 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 verdict.named = named
             # Asked separately from `not kept`, because the two mean
             # opposite things to a caller holding a second reader: an
-            # unreadable page is what OCR is for, and a refused one is what
-            # it must not undo.
+            # unreadable page is what Steel is for, and a refused one is
+            # what it must not undo.
             # No guard on `kept` being empty: `is_challenge` joins to the
             # empty string and matches nothing, so a page with no words
             # comes back unrefused, which is what the fallbacks need.
             refused = is_challenge([w["t"] for w in kept], consent=rescued)
-            # Asked of the page, not of the section `_choose` happened to
-            # draw. A wall stands in front of a whole document, so a draw
-            # that lands on the one section carrying a subscribe appeal
-            # should not condemn the article: measured on a five-section
-            # piece of 1,804 words, judging the draw fired on 5 seeds in 40
-            # and dropped a page that is not a wall.
-            walled = is_wall([w["t"] for w in raw])
+            # Asked of the whole document with its furniture dropped,
+            # which is what `_choose` builds as `pool`.
+            #
+            # Not of the draw: a wall stands in front of a document, so a
+            # draw landing on the one section carrying a subscribe appeal
+            # should not condemn the article. Measured on a five-section
+            # piece of 1,804 words, judging the draw fired on 5 seeds in 40.
+            #
+            # And not of `raw`, which is document order with `chrome` as a
+            # flag rather than a filter, so it opens with the masthead and
+            # the nav. The window is eighty words, and the furniture spends
+            # them: measured, 76 words of nav ahead of "Subscribe to
+            # continue reading" still finds the wall and 77 does not. That
+            # is the failure `is_challenge` already documents one function
+            # away, which is why it is handed `kept` and not `raw`.
+            #
+            # The `or` is `_choose`'s rescue: when the filter takes every
+            # word, the filter over-reached and the unfiltered page is what
+            # there is to judge.
+            body = ([w["t"] for w in raw if not (body_only and w["chrome"])]
+                    or [w["t"] for w in raw])
+            walled = is_wall(body)
             if verdict is not None:
                 verdict.refused = refused
                 verdict.walled = walled
@@ -727,12 +742,12 @@ def via_steel(url: str, log=None) -> str | None:
 
 def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
               section: str = "", least: int = 120, log=None):
-    """Words for a page, from the DOM where it answers and OCR where it does not.
+    """Words for a page, from the DOM where it answers and Steel where it does not.
 
-    The DOM is asked first and OCR is the fallback, not the other way round.
-    A browser knows each word exactly and knows whether it sits in a nav or a
-    footer; OCR guesses at both. OCR stays for the case the DOM cannot answer,
-    such as a page that is an image of text.
+    The DOM is asked first and Steel is the fallback. A page that answers
+    this browser with nothing can still answer Steel, which fetches from its
+    own machines, and the markup it returns goes back through this browser
+    for the boxes an erasure needs.
 
     `least` is how many words make a page worth erasing, and it does two jobs:
     a DOM read thinner than this is treated as a failure worth falling back
@@ -741,9 +756,9 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     unattended should not.
 
     Returns `(words, screenshot path)`, or None when neither reader found
-    enough. Both callers went through here rather than keeping a copy, because
-    the copy that lived in the CLI stayed on OCR through every improvement the
-    DOM path gained and quietly read a different page from the agent.
+    enough. Both callers went through here rather than keeping a copy,
+    because the copy that lived in the CLI drifted behind every improvement
+    the shared path gained and quietly read a different page from the agent.
     """
     from pathlib import Path
 
@@ -774,6 +789,18 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             log("the DOM refused the page as the wrong page, so the readers "
                 "after it are not asked")
         return None
+
+    # A section asked for by name and not found sends `_choose` to draw some
+    # other section, which answers a question nobody asked. Steel's read is
+    # already held to this a few lines down. The DOM's was not, and its
+    # substitution is the one that happens first and wins on word count, so
+    # it went out with no log line at all. Set aside rather than refused,
+    # because Steel may have the section this browser could not find.
+    if section and words is not None and not judged.named:
+        if log:
+            log(f"the DOM drew a section rather than finding {section!r}, "
+                f"so its read is set aside")
+        words = None
 
     if words is None or len(words) < least:
         # Steel fetches from elsewhere, which is what helps: a page that
@@ -815,11 +842,19 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
                 if log:
                     # Worth telling apart, because they say different things
                     # about the page: markup that will not parse is Steel's
-                    # problem, and a challenge is the site declining Steel's
-                    # machines in particular.
-                    log("steel was given the wrong page too, so its read is "
-                        "dropped" if by_steel.refused
-                        else "steel's markup would not read")
+                    # problem, a challenge is the site declining Steel's
+                    # machines in particular, and a wall is the site
+                    # charging for the article. Three causes reach here and
+                    # they each send a reader somewhere different, so
+                    # folding the wall into the unparseable branch told an
+                    # operator Steel was broken when the site wants money.
+                    if by_steel.refused:
+                        log("steel was given the wrong page too, so its "
+                            "read is dropped")
+                    elif by_steel.walled:
+                        log("steel met the wall too, so its read is dropped")
+                    else:
+                        log("steel's markup would not read")
             elif len(again.words) <= len(words or []):
                 if log:
                     log(f"steel gave {len(again.words)} words against the "
