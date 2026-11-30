@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-11-30-152023
+
+```
+the Medicaid expansion, will
+lose it because of the
+instead, and their employer must
+still pay its share of the
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-30-152023/erasure.png)
+
+ballad, from <https://delauro.house.gov/media-center/press-releases/delauro-unveils-medicare-all-plan-preserves-private-health-insurance>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-30-152023)
+
+---
+
 ## 2026-11-30-055418
 
 ```
