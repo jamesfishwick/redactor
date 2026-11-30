@@ -181,13 +181,36 @@ def column(words, margin: int = MARGIN,
 def _bands(words, indices: list[int] | None = None) -> list[list[int]]:
     """The lines of type, as [top, bottom] pairs in page order.
 
-    Words on one line rarely agree on a top to the pixel, so rows within
-    `slack` of each other are the same line.
+    Taken from the line box the layout engine reported, where the reader
+    could supply one. Two lines then stay two lines however tight the
+    leading, because the boxes abut instead of overlapping.
+
+    Rows that do overlap are one visual line: an inline span set at a
+    different size reports its own fragment, and merging on overlap keeps
+    those together without tolerating a gap.
+
+    Clustering word tops is the fallback, and it is what this replaced.
+    Rows within `slack` merged, and a DOM word's height is its line box,
+    so an ordinary 19px box on a 20px pitch left a 1px gap and every line
+    on the page became one band. `window` and `_frame` read this directly,
+    so the window then showed the whole document and the brushwork ran
+    over all of it.
     """
     chosen = [words[i] for i in indices] if indices is not None else list(words)
-    rows = sorted({(w.top, w.top + w.height) for w in chosen if w.placed})
-    if not rows:
+    placed = [w for w in chosen if w.placed]
+    if not placed:
         return []
+    if all(w.line_height > 0 for w in placed):
+        rows = sorted({(w.line_top, w.line_top + w.line_height)
+                       for w in placed})
+        bands = [list(rows[0])]
+        for top, bottom in rows[1:]:
+            if top < bands[-1][1]:
+                bands[-1][1] = max(bands[-1][1], bottom)
+            else:
+                bands.append([top, bottom])
+        return bands
+    rows = sorted({(w.top, w.top + w.height) for w in placed})
     bands, slack = [list(rows[0])], 2
     for top, bottom in rows[1:]:
         if top <= bands[-1][1] + slack:

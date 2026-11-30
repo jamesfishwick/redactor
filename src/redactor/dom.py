@@ -57,6 +57,13 @@ EXTRACT = r"""() => {
     const marked = document.querySelector('[data-redactor-article]');
     const outside = marked && !parent.closest('[data-redactor-article]');
     const furniture = outside || !!parent.closest(CHROME);
+    // One rect per line the node wraps onto, which is the line box the
+    // layout engine used. A word's own box is its glyphs. The line box is
+    // what decides where the next line starts, and telling two lines apart
+    // at tight leading needs the second.
+    const nodeRange = document.createRange();
+    nodeRange.selectNodeContents(node);
+    const frags = [...nodeRange.getClientRects()];
     const re = /\S+/g;
     let match;
     while ((match = re.exec(node.nodeValue))) {
@@ -65,10 +72,18 @@ EXTRACT = r"""() => {
       range.setEnd(node, match.index + match[0].length);
       const box = range.getBoundingClientRect();
       if (box.width < 1 || box.height < 1) continue;
+      // The fragment holding this word's middle. A hyphenated or
+      // break-word word has two rects and `getBoundingClientRect` unions
+      // them into a box spanning both lines, so the midpoint can miss;
+      // the word's own box is the fallback.
+      const mid = box.y + box.height / 2;
+      const frag = frags.find((f) => f.top <= mid && mid <= f.bottom);
       out.push({
         t: match[0],
         x: Math.round(box.x + scrollX), y: Math.round(box.y + scrollY),
         w: Math.round(box.width), h: Math.round(box.height),
+        ly: Math.round((frag ? frag.top : box.y) + scrollY),
+        lh: Math.round(frag ? frag.height : box.height),
         chrome: furniture, tag: parent.tagName, sec: section,
       });
     }
@@ -408,6 +423,8 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             # Words share a line when they share a parent element and a
             # baseline, which is what a visual run has to respect.
             line=f"{w['tag']}-{w['y']}",
+            line_top=w.get("ly", w["y"]) - clip["y"],
+            line_height=w.get("lh", 0),
         ))
         sections.append(w.get("sec", 0))
     return Read(words, str(png), title, sections) if words else None

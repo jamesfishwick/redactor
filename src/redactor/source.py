@@ -29,6 +29,10 @@ class Word:
     width: int = 0
     height: int = 0
     line: str = ""
+    # The line box this word sits on, from the layout engine. Zero when the
+    # producer had no browser to ask, which `_bands` falls back for.
+    line_top: int = 0
+    line_height: int = 0
 
     @property
     def placed(self) -> bool:

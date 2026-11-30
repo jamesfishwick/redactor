@@ -77,6 +77,33 @@ class TestReadPage:
 
 
 
+class TestTheLineBoxComesBackFromTheBrowser:
+    """`_bands` needs the line box, and only the browser knows it.
+
+    A word's own box is its glyphs. The line box is what decides where the
+    next line starts, and clustering word tops cannot recover it: a 19px
+    box on a 20px pitch leaves a 1px gap, which the old slack of 2 merged.
+    """
+
+    def test_read_carries_the_line_box_onto_every_word(self, monkeypatch,
+                                                       tmp_path):
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(["alpha", "beta", "gamma"], line_height=19, pitch=20)
+        got, _, _ = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        assert [w.line_height for w in got.words] == [19, 19, 19]
+        # Rebased by the clip exactly as `top` is, or the two disagree.
+        assert [w.line_top - w.top for w in got.words] == [0, 0, 0]
+
+    def test_a_reader_with_no_browser_reports_no_line_box(self, monkeypatch,
+                                                          tmp_path):
+        probe = TestReadReportsItsVerdict()
+        got, _, _ = probe._read(monkeypatch, tmp_path,
+                                raw_words(["alpha", "beta"]))
+        assert got is not None
+        assert [w.line_height for w in got.words] == [0, 0]
+
+
 class TestRankerSaysWhy:
     """Three ways to get no ranking, and they are worth telling apart."""
 
@@ -850,11 +877,21 @@ class TestWhyToleratesEveryPayloadShape:
         assert want in got
 
 
-def raw_words(texts, chrome=False, tag="P"):
-    """Words in the shape `EXTRACT` hands back from the page."""
-    return [{"t": t, "x": 10, "y": i * 20, "w": 40, "h": 12,
+def raw_words(texts, chrome=False, tag="P", line_height=None, pitch=20):
+    """Words in the shape `EXTRACT` hands back from the page.
+
+    `line_height` adds the line box the browser reports. Left off, the
+    dicts carry no `ly`/`lh` and `read` records a line height of zero,
+    which is the shape a reader with no browser to ask produces.
+    """
+    out = []
+    for i, t in enumerate(texts):
+        w = {"t": t, "x": 10, "y": i * pitch, "w": 40, "h": 12,
              "chrome": chrome, "tag": tag, "sec": 0}
-            for i, t in enumerate(texts)]
+        if line_height is not None:
+            w["ly"], w["lh"] = i * pitch, line_height
+        out.append(w)
+    return out
 
 
 class TestReadReportsItsVerdict:
