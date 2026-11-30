@@ -16,7 +16,8 @@ SIZE = (600, 5000)
 def draw(**over):
     """One call with every argument named, so a test overrides just its own."""
     args = {"png": "page.png", "runs": RUNS, "kept": KEPT,
-            "style": "whiteout", "fluid": "#fffef8", "seed": 7, "unit": 1.0,
+            "style": "whiteout", "fluid": "#fffef8", "shadow": "#958d75",
+            "seed": 7, "unit": 1.0,
             "pitch": 20, "spans": SPANS, "size": SIZE, "tear": render.TEAR,
             "floor": render.GHOST_FLOOR}
     args.update(over)
@@ -310,6 +311,75 @@ class TestAMultipliedFieldIsOneScalar:
         v = edge.get("values").split()
         assert v[0:5] == ["1", "0", "0", "0", "0"], "R passes the noise"
         assert v[5:10] == ["0", "0", "0", "0", "0.5"], "G is pinned flat"
+
+
+class TestTheStrokeThrowsItsOwnEdgeShadow:
+    """On a light page the edge is the only thing separating a mark from
+    the paper, since `fluid_color` clamps to white and `GHOST_FLOOR` leaves
+    four percent of alpha for the texture."""
+
+    def shadow(self, doc=None):
+        d = doc if doc is not None else draw()
+        m = re.search(
+            r'<feDropShadow in="paint" dx="(\d+)" dy="(\d+)" '
+            r'stdDeviation="([\d.]+)" flood-color="([^"]+)" '
+            r'flood-opacity="([\d.]+)"/>', d)
+        assert m, "no edge shadow in the fluid filter"
+        return (int(m[1]), int(m[2]), float(m[3]), m[4], float(m[5]))
+
+    def test_the_shadow_falls_behind_the_fluid(self):
+        dx, dy, _sd, colour, alpha = self.shadow()
+        assert (dx, dy) == (1, 1)
+        assert colour == "#958d75"
+        assert alpha == overlay.EDGE_ALPHA
+
+    def test_the_edge_stays_below_collage_strength(self):
+        """A range, because reading `EDGE_ALPHA` back off the markup only
+        proves the constant reached it. Mutating 0.18 to 0.28 survived that.
+
+        Rendered at four strengths on one page of 17px type. At 0.28 the
+        marks read as paper collage, the covered type stops ghosting
+        through, and the stroke's darkest pixel falls from 227 to 212
+        against paper at 246. At 0.18 it still reads as a thin film.
+        """
+        assert 0.10 <= overlay.EDGE_ALPHA < 0.25
+
+    def test_it_is_the_last_primitive_so_it_lies_under_the_stroke(self):
+        """`feDropShadow` draws its blurred copy behind its input, so it
+        has to take the finished stroke and not a field upstream of it."""
+        doc = draw()
+        filt = doc[doc.index('<filter id="fluid-0"'):]
+        filt = filt[:filt.index("</filter>")]
+        assert filt.rindex("feDropShadow") > filt.index('result="paint"')
+
+    @pytest.mark.parametrize("unit,dx,sd", [
+        (1.0, 1, "0.60"), (1.67, 1, "1.00"), (3.0, 2, "1.80"),
+        (5.0, 3, "3.00"),
+    ])
+    def test_the_edge_scales_with_the_type(self, unit, dx, sd):
+        """Fixed pixels give large type a hairline and small type a slab."""
+        got_dx, got_dy, got_sd = self.shadow(draw(unit=unit))[:3]
+        assert (got_dx, got_dy) == (dx, dx)
+        assert f"{got_sd:.2f}" == sd
+
+    def test_the_shadow_never_vanishes_on_small_type(self):
+        dx, dy = self.shadow(draw(unit=0.1))[:2]
+        assert dx >= 1 and dy >= 1, "rounding must not erase the offset"
+
+    def test_the_shadow_stays_inside_the_filter_region(self):
+        """A shadow reaching past the region is clipped and the mark gets a
+        straight edge on one side."""
+        for unit in (1.0, 3.0, 5.0):
+            dx, dy, sd = self.shadow(draw(unit=unit))[:3]
+            assert max(dx, dy) + 3 * sd < render.TEAR
+
+    def test_a_quote_in_the_shadow_cannot_break_out(self):
+        doc = draw(shadow='#000" onload="x')
+        assert 'onload="x' not in doc
+        assert len(spans_of(doc)) == len(SPANS)
+
+    def test_black_throws_no_shadow(self):
+        assert "feDropShadow" not in draw(style="black")
 
 
 class TestTheGhostIsMaskedToTheStrokes:
