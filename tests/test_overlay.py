@@ -216,12 +216,14 @@ class TestNothingReliesOnFeImage:
         assert doc.count('result="field"') == len(SPANS)
 
 
-def flattens_alpha(prim):
-    """True for a `feColorMatrix` whose last row writes a constant 1."""
+def reduces_to_luminance(prim):
+    """True for a matrix whose three colour rows read one weighted sum."""
     if prim.tag != f"{SVG}feColorMatrix":
         return False
-    rows = prim.get("values", "").split()
-    return len(rows) == 20 and rows[15:] == ["0", "0", "0", "0", "1"]
+    v = prim.get("values", "").split()
+    if len(v) != 20:
+        return False
+    return v[0:3] == v[5:8] == v[10:13] and len(set(v[0:3])) == 1
 
 
 def back(filt, name, seen=None):
@@ -229,7 +231,7 @@ def back(filt, name, seen=None):
 
     Walking the whole chain rather than looking one hop back, because a blur
     or a transfer between a turbulence and its consumer hides the turbulence
-    from a single-hop check while changing nothing about its alpha.
+    from a single-hop check while changing nothing about its channels.
     """
     made = {p.get("result"): p for p in filt if p.get("result")}
     seen = seen if seen is not None else set()
@@ -246,25 +248,36 @@ def back(filt, name, seen=None):
     return out
 
 
-class TestEveryFieldIsFlattenedBeforeUse:
-    """`feTurbulence` writes noise into alpha as well as into colour.
+def touches_source(chain):
+    """True when the chain reaches the drawn marks and not only noise."""
+    return any(p.get(a) == "SourceGraphic"
+               for p in chain for a in ("in", "in2"))
 
-    Carrying that alpha forward multiplies two unrelated fields together, so
-    every chain from a turbulence to anything that consumes it has to pass
-    through a matrix that forces alpha opaque.
+
+class TestAMultipliedFieldIsOneScalar:
+    """`feTurbulence` writes three independent noise fields, one per channel.
+
+    Multiplying two fields only means something if each is a single scalar,
+    so every noise input to an arithmetic multiply has to trace back through
+    a matrix that collapses the colour rows to one weighted sum. Without it
+    the product differs per channel, and the texture then depends on which
+    channel something downstream happens to read.
+
+    This replaces a check that required alpha be forced opaque instead.
+    Measured on Chrome 158, a noisy alpha on either input of an `arithmetic`
+    k1 multiply leaves the unpremultiplied result unchanged, so that check
+    was holding the code to a property that does not affect the output.
     """
 
-    def test_every_consumer_sits_downstream_of_a_flatten(self):
+    def test_every_multiplied_noise_field_is_reduced_first(self):
         checked = 0
         for svg in spans_of(draw()):
             for filt in svg.iter(f"{SVG}filter"):
-                if not any(p.tag == f"{SVG}feTurbulence" for p in filt):
-                    continue  # a filter with no field has nothing to flatten
-                consumers = [p for p in filt if p.tag in (
-                    f"{SVG}feComposite", f"{SVG}feDisplacementMap")]
-                assert consumers, "a field built and never consumed"
-                checked += len(consumers)
-                for prim in consumers:
+                for prim in filt:
+                    if prim.tag != f"{SVG}feComposite":
+                        continue
+                    if prim.get("operator") != "arithmetic":
+                        continue
                     for slot in ("in", "in2"):
                         src = prim.get(slot)
                         if not src or src == "SourceGraphic":
@@ -273,17 +286,30 @@ class TestEveryFieldIsFlattenedBeforeUse:
                         if not any(p.tag == f"{SVG}feTurbulence"
                                    for p in chain):
                             continue
-                        assert any(flattens_alpha(p) for p in chain), (
-                            f"{src} reaches {prim.tag} unflattened")
+                        if touches_source(chain):
+                            continue  # displaced marks, not a scalar field
+                        checked += 1
+                        assert any(reduces_to_luminance(p) for p in chain), (
+                            f"{src} is multiplied without being reduced")
         assert checked == 5 * len(SPANS), "premise: the chains were walked"
 
-    def test_the_check_can_see_a_turbulence_two_hops_up(self):
-        """Premise: `back` reaches past an intervening primitive, which is
-        what the single-hop version of this test could not do."""
+    def test_the_walk_reaches_a_turbulence_two_hops_up(self):
+        """Premise: `back` reaches past an intervening primitive, which a
+        single-hop check could not do."""
         filt = spans_of(draw())[0].find(f".//{SVG}filter[@id='fluid-0']")
         chain = back(filt, "fine")
         assert any(p.tag == f"{SVG}feTurbulence" for p in chain)
         assert any(p.tag == f"{SVG}feGaussianBlur" for p in chain)
+
+    def test_the_displacement_map_keeps_its_channels_apart(self):
+        """The map is the one field that must not be reduced: R and G carry
+        different numbers, because they drive different axes."""
+        filt = spans_of(draw())[0].find(f".//{SVG}filter[@id='fluid-0']")
+        edge = next(p for p in filt if p.get("result") == "edge")
+        assert not reduces_to_luminance(edge)
+        v = edge.get("values").split()
+        assert v[0:5] == ["1", "0", "0", "0", "0"], "R passes the noise"
+        assert v[5:10] == ["0", "0", "0", "0", "0.5"], "G is pinned flat"
 
 
 class TestTheGhostIsMaskedToTheStrokes:

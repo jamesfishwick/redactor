@@ -44,11 +44,17 @@ def _turbulence(kind: str, freq: str, octaves: int, seed: int,
 
 
 def _grey(src: str, out: str) -> str:
-    """Luminance into RGB with alpha forced opaque.
+    """One scalar field, replicated across RGB, at opaque alpha.
 
-    `feTurbulence` writes a noisy alpha channel as well as noisy colour, and
-    carrying that alpha forward multiplies two unrelated fields together.
-    Every field in this module is flattened here before it is used.
+    `feTurbulence` writes three independent noise fields, one per channel.
+    Anything downstream that reads a single channel therefore reads a
+    different field depending on which channel it picks, so every field is
+    reduced to luminance before it is used or multiplied.
+
+    Alpha goes opaque in the same matrix. Measured on Chrome 158, that is
+    housekeeping and not a correctness fix: a noisy alpha on either input of
+    an `arithmetic` k1 multiply leaves the unpremultiplied result unchanged,
+    because the product unpremultiplies back to c1*c2.
     """
     return (f'<feColorMatrix in="{src}" result="{out}" type="matrix" '
             f'values="0.33 0.33 0.33 0 0  0.33 0.33 0.33 0 0  '
@@ -58,9 +64,11 @@ def _grey(src: str, out: str) -> str:
 def _opaque(src: str, out: str) -> str:
     """Colour through unchanged, alpha forced to 1.
 
-    For a field used as a displacement map, where the noise has to stay in R
-    and G. Skia displaces from premultiplied data, so a turbulence's noisy
-    alpha scales the very channels the map is read from.
+    For a field read as a displacement map. Chrome 158 reads the map's
+    channels unpremultiplied, so a noisy alpha there changes nothing: a flood
+    at alpha 1.0 and the same flood at 0.4 displace a rect to the identical
+    pixel. This is kept because the spec does not promise that, and one
+    primitive is a cheap way to stop depending on it.
     """
     return (f'<feColorMatrix in="{src}" result="{out}" type="matrix" '
             f'values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0 1"/>')
@@ -83,10 +91,12 @@ def _multiply(a: str, b: str, out: str) -> str:
 def brush(seed: int, unit: float, pitch: int) -> str:
     """Three scales of noise multiplied into one field named `field`.
 
-    A primitive chain, not a `<filter>`, because Blink's `feImage` will not
-    resolve a reference to an element in the same document. A field defined
-    in its own filter cannot be pulled into another one, so it is built where
-    it is used.
+    A primitive chain and not a `<filter>`, because a field cannot be shared
+    between the spans. `feImage` does resolve a fragment inside its own
+    `<svg>` on Chrome 158, but each span here is a separate `<svg>`, and one
+    `<g>` carrying the field would have to live in exactly one of them. The
+    spans that did not hold it got transparent black and no warning. So the
+    field is built where it is consumed, once per span.
 
     The scales are what a loaded brush leaves: whole passes differing in how
     much fluid they carried, long thin places where it was drying, and a fine
@@ -151,8 +161,9 @@ def fluid_filter(tag: str, seed: int, unit: float, pitch: int,
         f'x="{x}" y="{y}" width="{w}" height="{h}" {LINEAR}>'
         + brush(seed, unit, pitch)
         + _turbulence("fractalNoise", "0.08 0.08", 2, seed + EDGE, "e0")
-        # R carries the noise, G is pinned to 0.5 so nothing moves
-        # vertically, and alpha goes opaque for the reason in `_opaque`.
+        # R carries the noise and G is pinned to 0.5, which displaces by
+        # zero vertically. A stroke's end wanders sideways much further than
+        # up or down, and one `scale` drives both axes.
         + '<feColorMatrix in="e0" result="edge" type="matrix" '
           'values="1 0 0 0 0  0 0 0 0 0.5  0 0 0 0 0  0 0 0 0 1"/>'
         + f'<feDisplacementMap in="SourceGraphic" in2="edge" scale="{amp}" '
