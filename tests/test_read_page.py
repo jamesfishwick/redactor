@@ -640,6 +640,40 @@ class TestARefusalIsReportedNotSwallowed:
         assert not any("gave 0 words" in m for m in said)
 
 
+class TestAChallengeOutranksAWall:
+    """A page can say both things at once, and the two cost differently.
+
+    A wall leaves the reader after it its turn, because Steel fetches from
+    its own machines and may pay its way in. A challenge stops the page,
+    because the site has declined automated access and asking again from
+    somewhere else is a way around that.
+
+    A JavaScript-gated paywall says both. Every other fixture here says
+    one, so nothing pinned which verdict wins. Measured: demoting the
+    refusal to a wall on such a page passed all 336 tests and sent the url
+    to Steel.
+    """
+
+    BOTH = ("Please", "enable", "JavaScript", "and", "cookies", "to",
+            "continue", "Subscribe", "to", "continue", "reading", "this",
+            "article", "and", "support", "our", "journalism")
+
+    def test_a_page_carrying_both_is_refused_and_not_merely_walled(
+            self, monkeypatch, tmp_path):
+        # The premise. Without it the fixture could carry one signal and
+        # the assertion below would hold for the wrong reason.
+        assert dom.is_challenge(list(self.BOTH)), "fixture must read challenge"
+        assert dom.is_wall(list(self.BOTH)), "and must read wall"
+
+        probe = TestReadReportsItsVerdict()
+        got, verdict, _ = probe._read(monkeypatch, tmp_path,
+                                      raw_words(self.BOTH))
+        assert verdict.refused, (
+            "the challenge has to outrank the wall, or the url goes to a "
+            "third party after this browser was declined")
+        assert got is None
+
+
 class TestTheWallGuardReadsPastTheFurniture:
     """The window is eighty words and a masthead spends them.
 
