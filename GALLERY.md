@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-11-30-033344
+
+```
+literally the
+industry’s first freelancer,
+full-time job as a
+librarian, which lasted
+through 2010. He mostly exited
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-30-033344/erasure.png)
+
+tanka, from <https://www.designers-and-dragons.com/2026/11/17/giants-of-the-industry-ken-st-andre/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-30-033344)
+
+---
+
 ## 2026-11-30-023049
 
 ```
