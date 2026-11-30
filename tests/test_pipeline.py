@@ -950,6 +950,14 @@ class TestTheTwoEnginesAgreeOnWhereTheMarksGo:
             render.erase(tmp_path / "p.png", laid_out(MOBY), [0],
                          tmp_path / "out.png", engine="watercolour")
 
+    def test_no_runs_gives_back_an_empty_list(self):
+        """`[]` and not `None`, so the annotation is true and a caller can
+        iterate the result without checking it first."""
+        got = render._stroke_boxes(laid_out(MOBY), list(range(len(MOBY))),
+                                   (600, 400), 1.0, 7)
+        assert got == []
+        assert isinstance(got, list)
+
     def test_both_engines_ask_the_same_function_for_the_boxes(self):
         """A regression guard on the split: if either engine grows its own
         box arithmetic this stops being true and nothing else would say so."""

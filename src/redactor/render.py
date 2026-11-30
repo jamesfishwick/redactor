@@ -663,7 +663,7 @@ def _stroke_boxes(words, keep: list[int], size: tuple[int, int],
               and (band is None or band[0] <= word.top <= band[1])]
     runs = _runs(erased, words)
     if not runs:
-        return None
+        return []
 
     # How far apart the lines sit, so a stroke can be told how much room it
     # has above and below. Taken from `_bands`, which groups rows within its
@@ -764,7 +764,9 @@ def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
     boxes = _stroke_boxes(words, keep, size, unit, seed, band, ragged)
     if not boxes:
         return None
-    w, h = size    # Everything after this is sized to the strokes rather than to the
+    w, h = size
+
+    # Everything after this is sized to the strokes rather than to the
     # capture. The brush field and the ghost blur are the expensive passes,
     # and at full page they cost about ten seconds a megapixel: measured on
     # one band of 24 lines, 4.9s on a 600px page and 49.7s on a 6000px one,
