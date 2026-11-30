@@ -25,6 +25,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-r", "--runs", type=int, default=2,
                    help="maximum contiguous spans of kept words (default 2)")
     p.add_argument("-o", "--out", type=Path, default=Path("out"))
+    p.add_argument("--engine", default="magick",
+                   choices=sorted(render.ENGINES),
+                   help="who draws the marks: thirteen ImageMagick passes, "
+                        "or one screenshot of a generated document")
     p.add_argument("--style", default="whiteout", choices=sorted(render.STYLES),
                    help="how the erased words are covered: 'whiteout' brushes "
                         "correction fluid mixed from the page's own background, "
@@ -90,7 +94,7 @@ def main(argv=None) -> int:
             print(words[i].text)
         if shot is not None:
             dest = render.erase(shot, words, keep, args.out / "erasure.png",
-                                style=args.style, seed=args.seed,
+                                style=args.style, engine=args.engine, seed=args.seed,
                                 color=args.fluid)
             print(f"\nwrote {dest}", file=sys.stderr)
         return 0
@@ -121,7 +125,7 @@ def main(argv=None) -> int:
                 print(words[i].text)
             if shot is not None:
                 dest = render.erase(shot, words, keep, args.out / "erasure.png",
-                                    style=args.style, seed=args.seed,
+                                    style=args.style, engine=args.engine, seed=args.seed,
                                     color=args.fluid)
                 print(f"\nwrote {dest}", file=sys.stderr)
             return 0
@@ -150,7 +154,7 @@ def main(argv=None) -> int:
         best = next((a.poem for a in reversed(attempts) if a.poem), None)
         if shot is not None and best is not None:
             dest = render.erase(shot, words, best.indices(),
-                                args.out / "erasure.png", style=args.style,
+                                args.out / "erasure.png", style=args.style, engine=args.engine,
                                 seed=args.seed, color=args.fluid)
             print(f"\nwrote {dest}", file=sys.stderr)
         return 0
@@ -175,7 +179,7 @@ def main(argv=None) -> int:
     dest = None
     if shot is not None:
         dest = render.erase(shot, words, chosen.indices(),
-                            args.out / "erasure.png", style=args.style,
+                            args.out / "erasure.png", style=args.style, engine=args.engine,
                             seed=args.seed, color=args.fluid)
         print(f"\nwrote {dest}", file=sys.stderr)
 

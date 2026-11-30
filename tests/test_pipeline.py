@@ -908,6 +908,102 @@ class TestTheEdgeShadowComesFromThePaper:
         assert 0 < r < 255
 
 
+def laid_out(tokens, per_line: int = 8, pitch: int = 20):
+    """Words with boxes, which is what every renderer entry point needs."""
+    out = []
+    for i, t in enumerate(tokens):
+        row, col = divmod(i, per_line)
+        out.append(Word(t, left=10 + col * 60, top=20 + row * pitch,
+                        width=50, height=12, line=f"l{row}",
+                        line_top=20 + row * pitch, line_height=pitch - 2))
+    return out
+
+
+class TestFindChrome:
+    def test_a_pinned_binary_wins(self, tmp_path):
+        exe = tmp_path / "chrome"
+        exe.write_text("")
+        assert render.find_chrome({"REDACTOR_CHROME": str(exe)}) == str(exe)
+
+    def test_a_pinned_binary_that_is_not_there_says_so(self, tmp_path):
+        """Falling through to a found browser would render with a build the
+        caller did not ask for, and the seed names a build."""
+        with pytest.raises(RuntimeError, match="REDACTOR_CHROME"):
+            render.find_chrome({"REDACTOR_CHROME": str(tmp_path / "nope")})
+
+    def test_nothing_found_names_where_it_looked(self, monkeypatch):
+        monkeypatch.setattr(render.shutil, "which", lambda name: None)
+        monkeypatch.setattr(render, "CHROME_APPS", ())
+        with pytest.raises(RuntimeError, match="REDACTOR_CHROME"):
+            render.find_chrome({})
+
+
+class TestTheTwoEnginesAgreeOnWhereTheMarksGo:
+    """One geometry, computed once in `_stroke_boxes`.
+
+    A copy in each engine is a copy that drifts, and then a seed names two
+    different pages depending on who drew it.
+    """
+
+    def test_an_unknown_engine_is_refused(self, tmp_path):
+        with pytest.raises(ValueError, match="unknown engine"):
+            render.erase(tmp_path / "p.png", laid_out(MOBY), [0],
+                         tmp_path / "out.png", engine="watercolour")
+
+    def test_both_engines_ask_the_same_function_for_the_boxes(self):
+        """A regression guard on the split: if either engine grows its own
+        box arithmetic this stops being true and nothing else would say so."""
+        import inspect
+        for fn in (render._whiteout, render._black, render._browser):
+            src = inspect.getsource(fn)
+            assert "_stroke_boxes" in src or "_strokes" in src, \
+                f"{fn.__name__} draws marks without the shared geometry"
+
+
+class TestTheBrowserEngineRefusesToCopyThePageThrough:
+    """`page_size` answering (0, 0) and `_whiteout` falling back to
+    `shutil.copyfile` are both bugs this project has already shipped, and
+    both looked like a clean exit."""
+
+    def _page(self, tmp_path):
+        png = tmp_path / "p.png"
+        png.write_bytes(b"x")
+        return png
+
+    def test_an_empty_screenshot_raises(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(render, "page_size", lambda *a, **k: (600, 400))
+        monkeypatch.setattr(render, "page_background",
+                            lambda *a, **k: (250, 250, 240))
+        monkeypatch.setattr(render.subprocess, "run",
+                            lambda *a, **k: _Ran(""))
+        png = self._page(tmp_path)
+        with pytest.raises(RuntimeError, match="drew nothing"):
+            render.erase(png, laid_out(MOBY), [0], tmp_path / "out.png",
+                         engine="browser", chrome="/bin/true")
+
+    def test_the_generated_document_does_not_stay_behind(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(render, "page_size", lambda *a, **k: (600, 400))
+        monkeypatch.setattr(render, "page_background",
+                            lambda *a, **k: (250, 250, 240))
+
+        def draw(args, **kw):
+            Path(str(args[-2]).removeprefix("--screenshot=")).write_bytes(b"i")
+            return _Ran("")
+
+        monkeypatch.setattr(render.subprocess, "run", draw)
+        png = self._page(tmp_path)
+        render.erase(png, laid_out(MOBY), [0], tmp_path / "out.png",
+                     engine="browser", chrome="/bin/true")
+        assert not list(tmp_path.glob("_overlay*.html")), \
+            "the document is scaffolding, not output"
+
+
+class _Ran:
+    def __init__(self, stderr):
+        self.stderr, self.stdout, self.returncode = stderr, "", 0
+
+
 class TestErase:
     def test_rejects_an_unknown_style(self):
         with pytest.raises(ValueError, match="unknown style"):
