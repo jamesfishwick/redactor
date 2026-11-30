@@ -1713,6 +1713,49 @@ class TestLengthCheckSurvivesTheCap:
                   weights=[1.0] * (n - 1), ask=60)
 
 
+class TestPeakHoldsOneTable:
+    def test_the_integer_table_goes_before_the_weighted_one_arrives(self):
+        """Releasing it afterwards left both alive at the moment the second
+        finished, so the steady state halved and the peak did not move. On a
+        1,248-word haiku space of 239,808 cells that is 8.3 MB against 4.3.
+
+        Ordering is the whole fix, so this asserts the order and not the bytes:
+        a memory figure measured in a test is a flake on another machine.
+        """
+        import random
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        text = ("the harpoon flew across the open water and the whale turned "
+                "slowly under a pale sky while every sailor held his breath ")
+        words = [Word(t) for t in (text * 6).split()]
+        w = weigh.weights(words)
+        space = Space(words, FORMS["haiku"], max_runs=2, weights=w, ask=1)
+        space.count()
+        assert space._table is not None, "the fixture never built the int table"
+
+        # Record what `_table` held at the moment the weighted build started.
+        seen = []
+        real = space._build
+
+        def watched(weights=None):
+            seen.append(space._table)
+            return real(weights)
+
+        space._build = watched
+        try:
+            space.sample(3, random.Random(1))
+        finally:
+            space._build = real
+        assert seen, "the weighted table was never built"
+        assert seen[0] is None, (
+            "the integer table was still resident when the weighted build "
+            "began, so peak holds both")
+
+
 class TestWeightedDraw:
     """Uniform is the wrong target once a page admits billions."""
 
@@ -1828,6 +1871,144 @@ class TestWeightedDraw:
         from redactor.source import Word
         got = weigh.weights([Word(t) for t in MOBY])
         assert got and all(0 < x <= 1 for x in got)
+
+
+class TestWeightedDrawIsProportional:
+    """The draw must match the weights the table was built with.
+
+    The feature shipped without this and was half wrong: `_build` multiplied
+    each keep branch by its word's weight and `sample` descended the raw child
+    cell, so the factor cancelled out of every decision. Function-word share
+    still fell, which is the observable the first tests checked, so nothing in
+    a nine-test class could see it.
+    """
+
+    def _page(self):
+        from redactor.source import Word
+        return [Word(t) for t in MOBY]
+
+    def _target(self, words, weights, form):
+        """Exact probability of every poem, from the enumerator."""
+        out = {}
+        for c in Enumerator(words, form, max_runs=2).all():
+            p = 1.0
+            for line in c.lines:
+                for i in line:
+                    p *= weights[i]
+            out[tuple(c.lines)] = p
+        total = sum(out.values())
+        return {k: v / total for k, v in out.items()}
+
+    def test_the_draw_matches_the_weights_it_was_built_with(self):
+        """Total variation against the exact product-of-weights distribution.
+
+        Measured 0.3751 to 0.3892 with the factor missing from the descent and
+        0.0116 to 0.0163 with it, over 200,000 draws of a 1,521-poem space. The
+        threshold sits between those two bands, so it fails loudly either way.
+        """
+        import random
+        from collections import Counter
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        w = weigh.weights(words)
+        form = FORMS["lune"]
+        target = self._target(words, w, form)
+        # ask=1 puts the floor at WEIGHT_RATIO, well under this space, so the
+        # weighted table is the one descended.
+        space = Space(words, form, max_runs=2, weights=w, ask=1)
+        assert space._draws_weighted()
+
+        rng = random.Random(7)
+        drawn, n = Counter(), 200_000
+        for _ in range(n // 50):
+            for c in space.sample(50, rng):
+                drawn[tuple(c.lines)] += 1
+        tv = 0.5 * sum(abs(drawn.get(k, 0) / n - target[k]) for k in target)
+        assert tv < 0.05, f"draw is {tv:.4f} in total variation from its weights"
+
+    def test_poems_of_equal_weight_are_drawn_equally_often(self):
+        """The within-group check, which is what a total does not show.
+
+        Measured at this test's own seed and group selection: with the descent
+        multiply deleted the 80 peers of the largest usable group come back at
+        rates spanning 2 to 926, a spread of 463. With it they land inside 1.5.
+        An earlier version of this docstring carried a 29 from a different
+        group selection, which no longer existed by the time the figure was
+        written down.
+        """
+        import random
+        from collections import Counter
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        w = weigh.weights(words)
+        form = FORMS["lune"]
+        target = self._target(words, w, form)
+        n = 240_000
+        groups = {}
+        for poem, p in target.items():
+            groups.setdefault(round(p, 7), []).append(poem)
+        # A group needs enough members to be a distribution and enough
+        # probability that 240,000 draws can see it. Picking the biggest group
+        # instead gave peers expected fewer than one draw each, where zero is
+        # the ordinary outcome and the test cannot fail for its stated reason.
+        usable = [k for k, v in groups.items() if len(v) >= 6 and k * n >= 60]
+        assert usable, "no group of equal-weight poems is frequent enough to measure"
+        key = max(usable, key=lambda k: len(groups[k]))
+        peers = groups[key]
+
+        space = Space(words, form, max_runs=2, weights=w, ask=1)
+        rng = random.Random(11)
+        drawn = Counter()
+        for _ in range(n // 60):
+            for c in space.sample(60, rng):
+                drawn[tuple(c.lines)] += 1
+        rates = [drawn.get(p, 0) for p in peers]
+        assert min(rates) > 0, "a poem of ordinary weight was never drawn"
+        spread = max(rates) / min(rates)
+        assert spread < 4, (
+            f"{len(peers)} poems of equal weight drawn {spread:.1f}x apart")
+
+    def test_the_build_and_the_descent_share_one_factor(self):
+        """Neither half can be changed alone.
+
+        The two were written apart and disagreed, which neither file shows when
+        read by itself. This fails if the descent stops consulting the shared
+        factor.
+        """
+        import random
+
+        from redactor import candidates, weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        w = weigh.weights(words)
+        seen = []
+        real = candidates._keep_factor
+        candidates._keep_factor = lambda weights, i: (seen.append(i), real(weights, i))[1]
+        try:
+            space = Space(words, FORMS["lune"], max_runs=2, weights=w, ask=1)
+            # Build the weighted table first and throw away what that recorded.
+            # `_build` consults the factor too, so recording across both left
+            # the list non-empty whether the descent asked for it or not: this
+            # test passed with the descent multiply deleted, which is the exact
+            # drift it exists to catch. The table is cached after this call, so
+            # everything recorded below comes from the walk.
+            space.sample(1, random.Random(1))
+            assert space._wtable is not None
+            seen.clear()
+            space.sample(5, random.Random(1))
+        finally:
+            candidates._keep_factor = real
+        assert seen, "the descent never asked for a keep factor"
 
 
 class TestRarityDiscriminates:
