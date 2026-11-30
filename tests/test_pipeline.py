@@ -1,13 +1,23 @@
+import itertools
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from redactor import render, source
+from redactor import render
 from redactor.candidates import Candidate, Enumerator, is_subsequence
 from redactor.prosody import syllables
 from redactor.source import Word
+
+needs_magick = pytest.mark.skipif(
+    shutil.which("magick") is None, reason="needs ImageMagick")
+"""Applied to each class that shells ImageMagick, never to a helper.
+
+Pytest reads marks from tests and the classes holding them, so one left
+on a module-level helper is collected from nothing and reports no skip.
+CI has no ImageMagick, where an unguarded render test errors.
+"""
 
 MOBY = ["Call", "me", "Ishmael", "Some", "years", "ago", "never", "mind", "how", "long", "precisely", "having", "little", "or", "no", "money", "in", "my", "purse", "and", "nothing", "particular", "to", "interest", "me", "on", "shore", "I", "thought", "I", "would", "sail", "about", "a", "little", "and", "see", "the", "watery", "part", "of", "the", "world"]
 
@@ -478,10 +488,32 @@ class TestCoverageAndWindow:
         assert bottom <= 4000
 
     def test_a_one_line_poem_still_gets_a_page(self):
+        """Smaller than `PAGE_LINES`, because `EMPTY_RUN` stops the growth
+        before the floor is reached. Still a page rather than a strip."""
         from redactor import render
         ws = self._words([n * 20 for n in range(40)])
         shown = sum(hi - lo + 1 for lo, hi in render.window(ws, keep=[0]))
-        assert shown >= render.PAGE_LINES
+        assert shown >= render.EMPTY_RUN + 1
+
+    def test_the_window_never_shows_a_long_empty_stretch(self):
+        """What `PAGE_LINES` alone allowed: a poem of one line dragging ten
+        empty lines either side, and a page of display type turning that into
+        2,736 pixels holding sixty of poem."""
+        from redactor import render
+        for n in (40, 200, 660):
+            ws = self._words([i * 20 for i in range(n)])
+            lines = render._bands(ws)
+            for keep in ([0], [n // 2], [0, n - 1], [n // 3, 2 * n // 3]):
+                held = {m for i in keep for m, (t, b) in enumerate(lines)
+                        if t <= ws[i].top <= b}
+                worst = run = 0
+                # Not reset between ranges: they abut in the stacked image, so
+                # the reader sees one stretch across the seam.
+                for lo, hi in render.window(ws, keep):
+                    for m in range(lo, hi + 1):
+                        run = 0 if m in held else run + 1
+                        worst = max(worst, run)
+                assert worst <= render.EMPTY_RUN, f"{n} lines, keep {keep}"
 
     def test_the_window_grows_to_a_page_on_any_arrangement(self):
         """The growth loop has no stop of its own; it relies on the union
@@ -491,7 +523,7 @@ class TestCoverageAndWindow:
             ws = self._words([i * 20 for i in range(n)])
             for keep in ([0], [n - 1], [0, n - 1], list(range(n))):
                 shown = sum(hi - lo + 1 for lo, hi in render.window(ws, keep))
-                assert shown >= min(render.PAGE_LINES, n)
+                assert shown >= min(render.EMPTY_RUN + 1, n)
 
     def test_the_window_centres_on_the_poem(self):
         from redactor import render
@@ -579,7 +611,7 @@ class TestChallengePages:
 class TestSectionReachesTheReader:
     def test_erase_page_passes_the_section_to_the_reader(
             self, monkeypatch, tmp_path):
-        from redactor import agent, dom, source
+        from redactor import agent, dom
         seen = {}
 
         def fake_read(url, png, **kw):
@@ -587,15 +619,11 @@ class TestSectionReachesTheReader:
             return
 
         monkeypatch.setattr(dom, "read", fake_read)
-        # Each reader `read_page` falls through to has to be stubbed, or the
-        # stub above only moves where the test goes out to the network.
-        # Measured unstubbed: two Chromium launches and a tesseract run
-        # against example.com, from a test about an argument being passed.
+        # Steel has to be stubbed too, or the stub above only moves where
+        # the test goes out to the network. Measured unstubbed, from a test
+        # about an argument being passed: a second Chromium launch against
+        # example.com.
         monkeypatch.setattr(dom, "via_steel", lambda url, log=None: None)
-        monkeypatch.setattr(source, "screenshot",
-                            lambda url, png, **kw: tmp_path / "ocr.png")
-        monkeypatch.setattr(source, "page_html", lambda url: None)
-        monkeypatch.setattr(source, "from_image", lambda png, **kw: [])
         monkeypatch.setattr(agent, "MIN_WORDS", 1)
         agent.erase_page("https://example.com", out=tmp_path, section="§ 107")
         assert seen.get("section") == "§ 107"
@@ -624,7 +652,60 @@ class TestBudgetFallthrough:
         from redactor import ladder
         body = inspect.getsource(ladder.climb)
         # the deadline is set inside the loop over rungs, not before it
-        assert body.index("for name in RUNGS") < body.index("deadline =")
+        assert body.index("for name in rungs") < body.index("deadline =")
+
+
+class TestFormVariety:
+    """The gallery held two forms out of ten, and eight were unreachable."""
+
+    def test_an_unseen_form_is_tried_before_a_seen_one(self):
+        from redactor import ladder
+        got = ladder.order(["pentameter", "ballad"])
+        assert got.index("haiku") < got.index("pentameter")
+        assert got.index("quatrain") < got.index("ballad")
+
+    def test_the_unseen_forms_keep_ladder_order_among_themselves(self):
+        """Hardest first still, so variety does not cost difficulty."""
+        from redactor import ladder
+        got = ladder.order(["pentameter"])
+        unseen = [r for r in ladder.RUNGS if r != "pentameter"]
+        assert list(got[:len(unseen)]) == unseen
+
+    def test_an_empty_gallery_climbs_the_ordinary_ladder(self):
+        from redactor import ladder
+        assert ladder.order([]) == ladder.RUNGS
+
+    def test_a_gallery_holding_everything_climbs_the_ordinary_ladder(self):
+        from redactor import ladder
+        assert ladder.order(ladder.RUNGS) == ladder.RUNGS
+
+    def test_the_form_is_read_off_the_gallery(self):
+        from redactor import agent
+        body = ('## 2026-11-28-003026\n\n```\nand shake it\n```\n\n'
+                'ballad, from <https://example.com/a>. [Full entry](x)\n\n---\n'
+                '## 2026-11-27-204249\n\n'
+                'pentameter, from <https://example.com/b>. [Full entry](y)\n')
+        assert agent.forms_in(body) == ["ballad", "pentameter"]
+        assert agent.erased_in(body) == {"https://example.com/a",
+                                         "https://example.com/b"}
+
+    def test_climb_honours_the_order_it_is_given(self):
+        """A page admitting several forms returns the one asked for first."""
+        from redactor import ladder
+        from redactor.source import Word
+        text = ("the quick brown fox jumps over a lazy dog and then the dog "
+                "wakes up to chase the cat around a tree in the yard today "
+                "before the sun goes down behind a hill of grass and stone")
+        ws = [Word(t, left=10 + 40 * i, top=0, width=30, height=12, line="L0")
+              for i, t in enumerate(text.split())]
+        hardest = ladder.climb(ws, budget_s=5.0)
+        asked = ladder.climb(ws, budget_s=5.0,
+                             rungs=("haiku", *ladder.RUNGS))
+        # Unconditional: a guard here would let the test pass on a day the
+        # fixture stopped admitting either form, which is the day it matters.
+        assert hardest is not None and asked is not None
+        assert hardest.form == "ballad", hardest.form
+        assert asked.form == "haiku", asked.form
 
 
 class TestFluidColor:
@@ -681,77 +762,6 @@ class TestFluidColor:
         assert fluid > 20
 
 
-class TestHalo:
-    """The paper left around a kept run must not uncover its neighbours."""
-
-    def row(self, *spans):
-        return [Word(t, left=ln, top=10, width=w, height=12, line="1")
-                for t, ln, w in spans]
-
-    def test_stops_short_of_a_close_neighbour(self):
-        ws = self.row(("kept", 100, 40), ("next", 148, 40))
-        _left, _top, right, _bottom = render._halo([0], ws, pad=20)
-        assert right <= 148, f"halo reached {right}, neighbour starts at 148"
-
-    def test_splits_the_gap_rather_than_taking_it_all(self):
-        ws = self.row(("kept", 100, 40), ("next", 160, 40))
-        _, _, right, _ = render._halo([0], ws, pad=20)
-        assert right == 140 + (20 - render.SAFETY) // 2
-
-    def test_pads_even_where_the_neighbour_leaves_no_room(self):
-        """OCR boxes sitting inside their own glyphs cuts both ways.
-
-        Stopping the chip at its own box clips its own first letter. Measured
-        at twice scale, a run whose neighbour sat 12 pixels off got one pixel
-        of pad and lost the stem of its "t".
-        """
-        ws = self.row(("kept", 100, 40), ("next", 140 + render.SAFETY, 40))
-        _, _, right, _ = render._halo([0], ws, pad=20)
-        assert right > 140
-
-    def test_the_floor_still_stops_short_of_the_neighbours_box(self):
-        ws = self.row(("kept", 100, 40), ("next", 140 + render.SAFETY, 40))
-        _, _, right, _ = render._halo([0], ws, pad=20)
-        assert right <= 140 + render.SAFETY
-
-    def test_never_takes_more_than_half_the_gap(self):
-        """A floor that only stopped at the neighbour's box overrode SAFETY.
-
-        Measured before this bound: 524 of 536 word gaps on one page reached
-        further than they had, and the black style, whose pad equals the
-        floor, had SAFETY stop binding at every gap.
-        """
-        for gap in range(40):
-            ws = self.row(("kept", 100, 40), ("next", 140 + gap, 40))
-            _, _, right, _ = render._halo([0], ws, pad=20)
-            assert right - 140 <= gap // 2, f"gap {gap}: took {right - 140}"
-
-    def test_a_touching_neighbour_gets_no_pad_at_all(self):
-        """The floor is bounded by the gap, so a gap of nothing gives nothing."""
-        ws = self.row(("kept", 100, 40), ("next", 140, 40))
-        _, _, right, _ = render._halo([0], ws, pad=20)
-        assert right == 140
-
-    def test_uses_the_full_pad_with_room_to_spare(self):
-        ws = self.row(("kept", 100, 40), ("next", 400, 40))
-        _, _, right, _ = render._halo([0], ws, pad=7)
-        assert right == 147
-
-    def test_clamps_against_the_line_above(self):
-        ws = [Word("above", left=100, top=0, width=40, height=12, line="1"),
-              Word("kept", left=100, top=16, width=40, height=12, line="2")]
-        _, top, _, _ = render._halo([1], ws, pad=20)
-        assert top >= 12, f"halo reached {top}, line above ends at 12"
-
-    def test_ignores_a_word_that_does_not_sit_over_the_run(self):
-        """A word on the line above but elsewhere across the page cannot be
-        uncovered by padding upward, so it must not clamp the halo."""
-        ws = [Word("elsewhere", left=400, top=0, width=40, height=12, line="1"),
-              Word("kept", left=100, top=16, width=40, height=12, line="2")]
-        _, top, _, _ = render._halo([1], ws, pad=6)
-        assert top == 10
-
-
 class TestErase:
     def test_rejects_an_unknown_style(self):
         with pytest.raises(ValueError, match="unknown style"):
@@ -762,7 +772,26 @@ class TestErase:
             render.column([Word("unplaced")])
 
 
-@pytest.mark.skipif(shutil.which("magick") is None, reason="needs ImageMagick")
+def glyph_marks(left: int, top: int, width: int, height: int,
+                stem: int = 3, gap: int = 3) -> list[str]:
+    """Draw arguments for something word-shaped rather than a solid bar.
+
+    A fixture word used to be one filled rectangle the size of its own box,
+    and a solid region has a standard deviation of zero. Every measurement
+    taken inside such a box therefore read the same covered as uncovered,
+    and the suite could not tell this renderer from one that copies the
+    page: replacing the whole of `erase` with `shutil.copyfile` passed all
+    291 tests. Strokes of ink with paper between them give a box real
+    variance to lose.
+    """
+    out, x = [], left
+    while x + stem <= left + width:
+        out += ["-draw", f"rectangle {x},{top} {x + stem - 1},{top + height}"]
+        x += stem + gap
+    return out
+
+
+@needs_magick
 class TestErasePixels:
     """Whatever the style, a word the poem does not keep must not survive."""
 
@@ -771,8 +800,8 @@ class TestErasePixels:
         png = tmp_path / "page.png"
         subprocess.run(
             ["magick", "-size", "400x120", "xc:#edd4bc", "-fill", "#2a2018",
-             "-draw", "rectangle 40,40 140,64",
-             "-draw", "rectangle 240,40 340,64", str(png)], check=True)
+             *glyph_marks(40, 40, 100, 24),
+             *glyph_marks(240, 40, 100, 24), str(png)], check=True)
         return png, [Word("kept", left=40, top=40, width=100, height=24, line="1"),
                      Word("gone", left=240, top=40, width=100, height=24, line="1")]
 
@@ -804,7 +833,7 @@ class TestErasePixels:
         draw = []
         for i in range(n):
             y = 20 + i * pitch
-            draw += ["-draw", f"rectangle 40,{y} 240,{y + h}"]
+            draw += glyph_marks(40, y, 200, h)
         subprocess.run(["magick", "-size", f"400x{20 + n * pitch + 20}",
                         "xc:#edd4bc", "-fill", "#2a2018", *draw, str(png)],
                        check=True)
@@ -815,6 +844,12 @@ class TestErasePixels:
 
     def live_rows(self, png, h=12):
         """Row bands whose spread still reads as ink on paper.
+
+        Only good for showing that a fixture is a page of type. It cannot
+        judge a finished render any more: the fluid goes on in strokes now,
+        and a stroke has two edges against bare paper, so a band carrying
+        nothing but correction fluid reads as high-spread. A render is
+        judged by `survivors`, which asks the question directly.
 
         Cropped to tiles in one call, because `-format` over the resulting
         sequence prints a line per tile. A call per band put four minutes on
@@ -828,58 +863,244 @@ class TestErasePixels:
              "info:"], capture_output=True, text=True, check=True).stdout
         return sum(1 for line in spread.split() if float(line) > 0.15)
 
-    def chip_bands(self, ws, keep, h=12):
-        """Row bands the restored run can light on its own.
+    def survivors(self, monkeypatch, png, ws, keep, dest, style):
+        """Erased words still legible in the render, by their own boxes.
 
-        The run comes back with paper around it, so what reads as ink in the
-        output is the halo, not the word, and it can straddle one more band
-        than its own height covers. Derived rather than fixed, because the
-        halo is the style's pad clamped against the leading, and a bound
-        written down as a number goes stale the moment either moves.
+        Framing is turned off so the words keep the coordinates they were
+        measured at. Asking per box rather than per row is what makes one
+        question answerable for both styles: an opaque bar and a stroke of
+        fluid destroy the same thing, the difference between a word's ink
+        and the paper under it.
         """
-        _, top, _, bottom = render._halo(keep, ws,
-                                         round(7 * render.text_unit(ws)))
-        return (bottom - top) // h + 2
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        out = render.erase(png, ws, keep, dest, style=style, seed=1)
+        left = []
+        for i, word in enumerate(ws):
+            if i in keep:
+                continue
+            box = (word.left, word.top,
+                   word.left + word.width, word.top + word.height)
+            if self.contrast(out, box, around=0) > 0.06:
+                left.append(word.text)
+        return out, left
+
+    def type_pixels(self, png, lo=20, hi=60):
+        """Pixels at the fixture's own ink value.
+
+        Narrow on purpose. `ink` counts everything darker than 120, which
+        cannot tell a black bar from the type beneath it. This fixture
+        draws type at #2a2018, grey 34, against paper at 217, a bar at 0
+        and fluid near 250, so a window around 34 reads surviving type in
+        either style.
+        """
+        hist = subprocess.run(
+            ["magick", str(png), "-colorspace", "Gray", "-depth", "8",
+             "-format", "%c", "histogram:info:"], capture_output=True,
+            text=True, check=True).stdout
+        total = 0
+        for line in hist.splitlines():
+            if "gray(" not in line:
+                continue
+            count = int(line.strip().split(":")[0])
+            value = int(line.split("gray(")[1].split(")")[0])
+            if lo <= value <= hi:
+                total += count
+        return total
 
     @pytest.mark.parametrize("style", ["black", "whiteout"])
-    def test_a_poem_on_one_line_still_covers_the_rest(self, tmp_path, style):
-        """Coverage narrowed to the poem's lines left the others readable.
+    def test_a_poem_on_one_line_leaves_nothing_else_readable(self, tmp_path,
+                                                             style):
+        """Judged on the framed image, which is what a reader is handed.
 
-        Measured against the code before the fix: all 24 row bands of this
-        page still read as type, in both styles. The poem keeps one.
+        The window decides how much page gets covered, and it stops
+        growing once it would show a long empty stretch. Lines outside it
+        take no stroke, and the crop then removes them. An earlier version
+        of this test turned framing off and asked for coverage at the
+        original coordinates, which asserts the opposite and started
+        failing the day that cap arrived.
+
+        Counting ink at the fixture's own value rather than below a
+        threshold, because a black bar is darker than the type it covers.
         """
         png, ws, _ = self.lines_page(tmp_path)
         assert self.live_rows(png) > 20, "fixture is not a page of type"
-        dest = render.erase(png, ws, [1], tmp_path / f"lines_{style}.png",
-                            style=style, seed=1)
-        assert self.live_rows(dest) <= self.chip_bands(ws, [1]), \
-            "a line the poem dropped survived"
+        kept = ws[1]
+        alone = tmp_path / "alone.png"
+        subprocess.run(["magick", str(png), "-crop",
+                        f"{kept.width}x{kept.height}+{kept.left}+{kept.top}",
+                        "+repage", str(alone)], check=True)
+        whole, keptink = self.type_pixels(png), self.type_pixels(alone)
+        assert whole > keptink * 5, "fixture has too little to cover"
 
-    @pytest.mark.parametrize("style", ["black", "whiteout"])
-    def test_the_band_covers_everything_the_crop_shows(self, tmp_path, style):
+        out = render.erase(png, ws, [1], tmp_path / f"lines_{style}.png",
+                           style=style, seed=1)
+        survived = self.type_pixels(out)
+        assert survived <= keptink * 1.2, (
+            f"{style} left {survived} pixels of type where the kept line "
+            f"holds {keptink}")
+
+    def illustrated(self, tmp_path):
+        """A page of type with a picture set into the text column.
+
+        The picture carries no word box, which is what makes it a picture
+        as far as this module is concerned. It has to sit inside the
+        column, with type on the lines above and below it and on either
+        side of it on its own lines. Beside the column it proved nothing:
+        the wash this test is named against covered the column only, so a
+        plate outside it came through untouched and the test passed
+        against the bug. Measured, the drift against the old renderer was
+        exactly 0.0.
+        """
+        png = tmp_path / "illustrated.png"
+        pitch, h = 18, 12
+        art = (150, 92, 270, 184)
+        draw, words = [], []
+        for i in range(16):
+            y = 20 + i * pitch
+            if art[1] - h <= y <= art[3]:
+                for left, width in ((40, 100), (280, 100)):
+                    draw += glyph_marks(left, y, width, h)
+                    words.append(Word(f"w{i}x{left}", left=left, top=y,
+                                      width=width, height=h, line=f"L{i}"))
+            else:
+                draw += glyph_marks(40, y, 340, h)
+                words.append(Word(f"w{i}", left=40, top=y, width=340,
+                                  height=h, line=f"L{i}"))
+        subprocess.run(["magick", "-size", f"420x{20 + 16 * pitch + 20}",
+                        "xc:#edd4bc", "-fill", "#2a2018", *draw,
+                        "-fill", "#8c2f39",
+                        "-draw", "rectangle {},{} {},{}".format(*art),
+                        str(png)], check=True)
+        return png, words, art
+
+    def test_a_picture_is_not_painted_over(self, tmp_path, monkeypatch):
+        """Fluid goes where a word was, and nowhere else.
+
+        The column used to be covered in one pass, so anything sharing it
+        came out white: figures, rules, interface. In the book the fluid
+        goes around the pasted plates. Measured here on the picture's own
+        pixels, which must come through the render untouched.
+        """
+        png, ws, art = self.illustrated(tmp_path)
+        # Without this the plate can sit clear of every stroke the renderer
+        # could possibly draw, and the assertion below holds for a renderer
+        # that washes the whole column.
+        assert min(w.left for w in ws) < art[0] and \
+            art[2] < max(w.left + w.width for w in ws), (
+                "the plate has to be inside the text column to prove "
+                "anything")
+        assert any(w.top < art[1] for w in ws) and \
+            any(w.top > art[3] for w in ws), (
+                "the plate needs type above and below it")
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        out = render.erase(png, ws, [3], tmp_path / "art.png",
+                           style="whiteout", seed=1)
+        inside = (f"{art[2] - art[0] - 8}x{art[3] - art[1] - 8}"
+                  f"+{art[0] + 4}+{art[1] + 4}")
+        before, after = (subprocess.run(
+            ["magick", str(f), "-crop", inside, "+repage",
+             "-format", "%[fx:mean.r] %[fx:mean.g] %[fx:mean.b]", "info:"],
+            capture_output=True, text=True, check=True).stdout.split()
+            for f in (png, out))
+        drift = max(abs(float(a) - float(b)) for a, b in zip(before, after, strict=True))
+        assert drift < 0.01, f"the picture was painted over: {before} -> {after}"
+
+    def test_two_covered_lines_keep_the_paper_between_them(self, tmp_path,
+                                                           monkeypatch):
+        """Strokes, not a slab. The gap between two lines stays paper.
+
+        This is the whole difference between brushing a page and filling a
+        rectangle. With the column covered in one pass there was no gap to
+        measure, and the page read as a blank panel.
+        """
+        png, ws, _ = self.lines_page(tmp_path, n=6, pitch=18, h=12)
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        out = render.erase(png, ws, [0], tmp_path / "gap.png",
+                           style="whiteout", seed=1)
+        # The middle row of the leading between the covered words on lines 2
+        # and 3. One row, because that is what a tight page leaves: the
+        # fixture sets 12px type on an 18px pitch, and the stroke is allowed
+        # a quarter of the remainder at each end.
+        gap = subprocess.run(
+            ["magick", str(out), "-crop", "200x1+40+53", "+repage",
+             "-format", "%[fx:mean.r] %[fx:mean.g] %[fx:mean.b]", "info:"],
+            capture_output=True, text=True, check=True).stdout.split()
+        paper = subprocess.run(
+            ["magick", str(out), "-crop", "20x1+300+53", "+repage",
+             "-format", "%[fx:mean.r] %[fx:mean.g] %[fx:mean.b]", "info:"],
+            capture_output=True, text=True, check=True).stdout.split()
+        drift = max(abs(float(a) - float(b))
+                    for a, b in zip(gap, paper, strict=True))
+        assert drift < 0.05, \
+            f"the gap between two strokes was painted: {gap} vs paper {paper}"
+
+    def ink(self, png, darker_than=120):
+        """Pixels still as dark as the fixture's type."""
+        hist = subprocess.run(
+            ["magick", str(png), "-colorspace", "Gray", "-depth", "8",
+             "-format", "%c", "histogram:info:"], capture_output=True,
+            text=True, check=True).stdout
+        total = 0
+        for line in hist.splitlines():
+            if "gray(" not in line:
+                continue
+            count = int(line.strip().split(":")[0])
+            value = int(line.split("gray(")[1].split(")")[0])
+            if value < darker_than:
+                total += count
+        return total
+
+    def test_the_band_covers_everything_the_crop_shows(self, tmp_path):
         """A page longer than the window, so the covered band is a strip.
 
-        The fixture above holds exactly `PAGE_LINES`, so its window is the
-        whole page and the band clamps nothing. Only a longer page puts the
-        band's edges inside the paper, which is where a band falling short of
-        the crop would show as type along the top or bottom of the image.
+        Judged on the framed image, which is the thing a reader sees.
+        Restricting the sweep to the band instead would ask the band
+        whether the band was right: a short one could then never fail.
+        Counting ink across the whole crop needs no coordinates and no
+        help from the code under test. Whiteout only, because a black bar
+        is as dark as the type it covers and darkness cannot tell them
+        apart.
         """
         png, ws, height = self.lines_page(tmp_path, n=32)
         band = render.covered(render._bands(ws), render.window(ws, [16]),
                               height, render.text_unit(ws))
         assert band != (0, height), "fixture stopped clamping the band"
-        dest = render.erase(png, ws, [16], tmp_path / f"band_{style}.png",
-                            style=style, seed=1)
-        assert self.live_rows(dest) <= self.chip_bands(ws, [16]), \
-            "the band fell short of the crop"
+        out = render.erase(png, ws, [16], tmp_path / "band.png",
+                           style="whiteout", seed=1)
+        kept = ws[16]
+        alone = tmp_path / "alone.png"
+        subprocess.run(["magick", str(png), "-crop",
+                        f"{kept.width}x{kept.height}+{kept.left}+{kept.top}",
+                        "+repage", str(alone)], check=True)
+        assert self.ink(out) <= self.ink(alone) * 1.2, (
+            "the crop shows ink the poem does not keep: "
+            f"{self.ink(out)} dark pixels against the kept word's "
+            f"{self.ink(alone)}")
 
     @pytest.mark.parametrize("style", ["black", "whiteout"])
-    def test_the_erased_word_goes_and_the_kept_word_stays(self, tmp_path, style):
+    def test_the_erased_word_goes_and_the_kept_word_stays(self, tmp_path, style,
+                                                          monkeypatch):
         png, ws = self.page(tmp_path)
+        # Framing off, so the two words keep the coordinates they were
+        # measured at. Before both styles marked one run at a time, a style
+        # covered the whole column and any crop of it was covered too, so
+        # reading post-frame coordinates as if they were page coordinates
+        # happened to give the right answer.
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
         dest = render.erase(png, ws, [0], tmp_path / "out.png", style=style,
                             seed=1)
         assert self.contrast(dest, (40, 40, 140, 64)) > 0.15, "kept word lost"
-        assert self.contrast(dest, (240, 40, 340, 64)) < 0.06, "erased word survived"
+        # The erased word is judged on its own box. Sampling the paper
+        # around it was fine when a style filled the whole column, and says
+        # nothing now that both styles mark one run at a time: what the
+        # padding picks up is the edge of the mark against bare paper, which
+        # is the look rather than a word that got away.
+        assert self.contrast(dest, (240, 40, 340, 64), around=0) < 0.06, \
+            "erased word survived"
 
     def test_whiteout_is_mixed_from_the_page(self, tmp_path):
         png, ws = self.page(tmp_path)
@@ -899,165 +1120,6 @@ class TestErasePixels:
             # is the result being read rather than a failure to run.
             check=False).stderr.strip().split()[0]
         assert differing == "0", f"{differing} pixels differ between seeds"
-
-
-class TestTsvParsing:
-    """Tesseract's TSV is tab separated and unquoted, but the words in it are
-    whatever was on the page, double quotes included."""
-
-    HEADER = ("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\t"
-              "left\ttop\twidth\theight\tconf\ttext")
-
-    def tsv(self, *words):
-        """Word rows only, at level 5. Real output interleaves page, block,
-        paragraph and line rows, which test_hierarchy_rows_are_dropped covers
-        separately. A word may carry its own line key, since that key is what
-        render splits restored runs on."""
-        rows = [self.HEADER]
-        for n, word in enumerate(words, 1):
-            text, top, conf = word[:3]
-            block, par, line = word[3] if len(word) > 3 else (1, 1, 1)
-            rows.append(f"5\t1\t{block}\t{par}\t{line}\t{n}\t"
-                        f"{n * 50}\t{top}\t40\t12\t{conf}\t{text}")
-        return "\n".join(rows) + "\n"
-
-    def test_a_quoted_word_does_not_eat_the_rows_after_it(self):
-        """The bug this guards: the default CSV dialect treats a leading quote
-        as opening a quoted field and swallows every row up to the next one."""
-        got = source.words_from_tsv(self.tsv(
-            ("Call", 10, 99), ('"Did', 10, 99), ("you", 10, 99),
-            ("read", 10, 99), ('that"', 30, 99), ("afterward", 30, 99)))
-        assert [w.text for w in got] == ["Call", '"Did', "you", "read",
-                                         'that"', "afterward"]
-
-    def test_the_last_word_on_a_quoting_page_still_has_a_position(self):
-        """render.erase sizes its cover from the words it is handed, so losing
-        the last one shrinks the cover and leaves real text legible below it.
-        The position matters as much as the word."""
-        got = source.words_from_tsv(self.tsv(
-            ('"Did', 10, 99), ("afterward", 1492, 99)))
-        assert [w.text for w in got] == ['"Did', "afterward"]
-        assert max(w.top for w in got) == 1492
-
-    def test_an_unbalanced_quote_loses_nothing(self):
-        """Real pages open a quote that the screenshot cuts off before it
-        closes. Under the old dialect the remainder was swallowed into the
-        opening row, which kept that row's position and lost every other."""
-        got = source.words_from_tsv(self.tsv(
-            ("opening", 10, 99), ('"unclosed', 10, 99), ("tail", 900, 99)))
-        assert [w.text for w in got] == ["opening", '"unclosed', "tail"]
-
-    def test_a_balanced_quote_keeps_its_quotes(self):
-        """The axis an ordinary page actually hits. A word quoted at both ends
-        is a well formed quoted field, so the old dialect lost no row and no
-        position, and returned the word with its quotes stripped off. Nothing
-        that counts rows or checks positions can see that."""
-        got = source.words_from_tsv(self.tsv(
-            ("he", 10, 99), ('"work"', 10, 99), ('hard."', 10, 99),
-            ("ended", 10, 99)))
-        assert [w.text for w in got] == ["he", '"work"', 'hard."', "ended"]
-
-    def test_a_lone_quote_word_does_not_absorb_its_neighbours(self):
-        """Tesseract segments an opening quote as its own token. Under the old
-        dialect that token absorbed the rows after it and came back as a Word
-        whose text was raw TSV, carrying the quote glyph's own small box. The
-        bare quote is absent from the result either way, since normalize_ok
-        drops a token with no letters in it."""
-        got = source.words_from_tsv(self.tsv(
-            ("alpha", 10, 99), ('"', 10, 99), ("beta", 10, 99),
-            ("gamma", 10, 99)))
-        assert [w.text for w in got] == ["alpha", "beta", "gamma"]
-
-    def test_the_line_key_follows_the_row(self):
-        """render splits a restored run where this key changes, so a key that
-        goes empty or constant merges runs across a line break and composites
-        one chip over two lines of the page. Reordering its parts cannot merge
-        anything, since the triples stay distinct, but it mislabels them."""
-        got = source.words_from_tsv(self.tsv(
-            ("first", 10, 99, (1, 1, 1)), ("same", 10, 99, (1, 1, 1)),
-            ("other", 30, 99, (2, 3, 4))))
-        assert [w.line for w in got] == ["1-1-1", "1-1-1", "2-3-4"]
-
-    def test_hierarchy_rows_are_dropped(self):
-        """Every real page carries these. Tesseract emits one row per page,
-        block, paragraph and line alongside the word rows, each with an empty
-        text column and a confidence of -1. This asserts they never reach the
-        word list. Three separate guards drop them, so it pins the outcome and
-        not any one branch."""
-        rows = [self.HEADER,
-                "1\t1\t0\t0\t0\t0\t0\t0\t1000\t1500\t-1\t",
-                "4\t1\t1\t1\t1\t0\t50\t10\t200\t12\t-1\t",
-                "5\t1\t1\t1\t1\t1\t50\t10\t40\t12\t96.687843\tsurvivor"]
-        got = source.words_from_tsv("\n".join(rows) + "\n")
-        assert [w.text for w in got] == ["survivor"]
-
-    def test_geometry_reaches_the_word_intact(self):
-        """render.erase builds its cover from left plus width and top plus
-        height, so a transposition of any pair ships a wrong cover with every
-        text assertion still green."""
-        got = source.words_from_tsv(self.tsv(("one", 10, 99), ("two", 30, 99)))
-        assert [(w.left, w.top, w.width, w.height) for w in got] == [
-            (50, 10, 40, 12), (100, 30, 40, 12)]
-
-    def test_a_word_exactly_at_the_threshold_is_kept(self):
-        """The comparison is `conf < min_conf`, and nothing else pins which
-        side of it the boundary falls on."""
-        got = source.words_from_tsv(self.tsv(
-            ("kept", 10, source.MIN_CONF), ("dropped", 10, source.MIN_CONF - 1)))
-        assert [w.text for w in got] == ["kept"]
-
-    def test_min_conf_is_honoured_when_the_caller_sets_it(self):
-        """The parameter is public API now, and the default path never
-        exercises it."""
-        rows = self.tsv(("high", 10, 95), ("low", 10, 60))
-        assert [w.text for w in source.words_from_tsv(rows)] == ["high", "low"]
-        assert [w.text for w in source.words_from_tsv(rows, 90)] == ["high"]
-
-    def test_degenerate_input_yields_no_words(self):
-        assert source.words_from_tsv(self.HEADER + "\n") == []
-
-    def test_an_unparseable_conf_drops_the_row(self):
-        """The one column wrapped in a try and except, so it loses a word in
-        silence where its neighbours would raise."""
-        rows = (self.HEADER + "\n"
-                + "5\t1\t1\t1\t1\t1\t50\t10\t40\t12\t99\tgood\n"
-                + "5\t1\t1\t1\t1\t2\t99\t10\t40\t12\tNOPE\tvanishes\n")
-        assert [w.text for w in source.words_from_tsv(rows)] == ["good"]
-
-    def test_unparseable_geometry_raises(self):
-        """The asymmetry with conf above is not a design, it is where the
-        try and except happens to sit."""
-        rows = (self.HEADER + "\n"
-                + "5\t1\t1\t1\t1\t1\tXX\t10\t40\t12\t99\tboom\n")
-        with pytest.raises(ValueError):
-            source.words_from_tsv(rows)
-
-    def test_a_header_missing_any_column_is_refused(self):
-        """A missing conf is the one that matters. The except around float()
-        swallows its KeyError row by row, so the list empties in silence,
-        which is the failure the guard exists to refuse."""
-        cols = self.HEADER.split("\t")
-        for drop in ("conf", "left", "block_num"):
-            header = "\t".join(c for c in cols if c != drop)
-            rows = header + "\n5\t1\t1\t1\t1\t1\t50\t10\t40\t12\t99\tword\n"
-            with pytest.raises(ValueError, match=drop):
-                source.words_from_tsv(rows)
-
-    def test_a_stream_with_no_header_is_refused(self):
-        """DictReader takes the first line as the header, so a caller that
-        strips it loses a word and gets no error. Refuse instead."""
-        headerless = "5\t1\t1\t1\t1\t1\t50\t10\t40\t12\t99\tword\n"
-        with pytest.raises(ValueError, match="header"):
-            source.words_from_tsv(headerless)
-
-    def test_low_confidence_words_are_still_dropped(self):
-        got = source.words_from_tsv(
-            self.tsv(("solid", 10, 96), ("junk", 10, 12)))
-        assert [w.text for w in got] == ["solid"]
-
-    def test_words_without_letters_are_still_dropped(self):
-        got = source.words_from_tsv(self.tsv(("real", 10, 96), ("--", 10, 96)))
-        assert [w.text for w in got] == ["real"]
 
 
 class TestFraming:
@@ -1094,8 +1156,9 @@ class TestFraming:
                                                         tmp_path):
         """What the old framing got wrong: a band cut to the glyphs.
 
-        Eight line pitches is the floor here because the window divides its
-        line budget between the two bands.
+        Three line pitches is the floor here: the window gives each band
+        `EMPTY_RUN // 2` lines on the end that faces the other, because the
+        two meet in the stacked image.
         """
         calls = self._calls(monkeypatch, tmp_path,
                             [n * 30 for n in range(200)], [0, 199], 9000)
@@ -1103,7 +1166,7 @@ class TestFraming:
             if "-crop" not in c:
                 continue
             geom = c[c.index("-crop") + 1]
-            assert int(geom.split("x")[1].split("+")[0]) >= 8 * 30
+            assert int(geom.split("x")[1].split("+")[0]) >= 3 * 30
 
     def test_the_bands_stay_in_page_coordinates(self, monkeypatch, tmp_path):
         """Both styles composite onto the page, so a band needs no shift."""
@@ -1114,3 +1177,327 @@ class TestFraming:
         assert origins[0] == 0
         assert origins[1] > 5000
 
+
+
+@needs_magick
+class TestTheMarksLeaveTheRestAlone:
+    """What a stroke must not touch: a kept word, or the line below."""
+
+    def dom_page(self, tmp_path, h=19, pitch=22, n=12):
+        """Line boxes, the shape the DOM reader reports.
+
+        `getBoundingClientRect` returns the inline line box, about 1.15em,
+        so a word's height already holds most of the leading. Sizing the
+        overshoot from that height left nothing between two lines, and ten
+        covered lines drew as one stroke.
+        """
+        png = tmp_path / "dom.png"
+        draw = []
+        for i in range(n):
+            y = 20 + i * pitch
+            draw += glyph_marks(40, y + 4, 380, h - 8)
+        subprocess.run(["magick", "-size", f"520x{20 + n * pitch + 20}",
+                        "xc:#f6f6ef", "-fill", "#222018", *draw, str(png)],
+                       check=True)
+        return png, [Word(f"w{i}", left=40, top=20 + i * pitch, width=380,
+                          height=h, line=f"L{i}") for i in range(n)]
+
+    def rows_of_paper(self, png, x=430):
+        """Rows at `x` that still look like bare paper.
+
+        Read to the right of the type, where only a stroke's overshoot can
+        reach, so a run of paper rows means the strokes are separate.
+        """
+        out = subprocess.run(
+            ["magick", str(png), "-crop", f"1x{10_000}+{x}+0", "+repage",
+             "-colorspace", "Gray", "-depth", "8", "txt:-"],
+            capture_output=True, text=True, check=True).stdout
+        return [int(ln.split("gray(")[1].split(")")[0])
+                for ln in out.splitlines() if "gray(" in ln]
+
+    @pytest.mark.parametrize("pitch", [20, 21, 22, 24, 28])
+    def test_strokes_stay_separate_at_dom_leading(self, tmp_path, monkeypatch,
+                                                  pitch):
+        png, ws = self.dom_page(tmp_path, h=19, pitch=pitch)
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        out = render.erase(png, ws, [4], tmp_path / f"s{pitch}.png",
+                           style="black", seed=1)
+        # Count the separate dark runs down one column inside the strokes.
+        col = self.rows_of_paper(out, x=200)
+        runs = sum(1 for a, b in itertools.pairwise(col)
+                   if a >= 128 > b)
+        assert runs >= 10, \
+            f"ten covered lines drew as {runs} strokes at pitch {pitch}"
+
+    @pytest.mark.parametrize("style", ["black", "whiteout"])
+    def test_a_kept_word_is_not_touched_at_all(self, tmp_path, monkeypatch,
+                                               style):
+        """Measured before the mask subtracted them: a kept word came back
+        as `orush`, its stem taken by the stroke on the word before it."""
+        png = tmp_path / "tight.png"
+        texts = ["the", "white", "shadow", "shall", "fall", "on", "brush"]
+        words, x, draw = [], 40, []
+        for t in texts:
+            w = 11 * len(t)
+            draw += glyph_marks(x, 24, w, 14)
+            words.append(Word(t, left=x, top=20, width=w, height=20,
+                              line="L0"))
+            x += w + 1          # one pixel of gap, the measured worst case
+        subprocess.run(["magick", "-size", f"{x + 40}x80", "xc:#f6f6ef",
+                        "-fill", "#222018", *draw, str(png)], check=True)
+        keep = [1, 6]
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        out = render.erase(png, words, keep, tmp_path / f"k_{style}.png",
+                           style=style, seed=1)
+        for i in keep:
+            w = words[i]
+            box = f"{w.width}x{w.height}+{w.left}+{w.top}"
+            differing = subprocess.run(
+                ["magick", "compare", "-metric", "AE",
+                 f"{png}[{box}]", f"{out}[{box}]", "null:"],
+                capture_output=True, text=True, check=False).stderr.strip()
+            assert differing.split()[0] in ("0", "0.0"), \
+                f"{style} changed {differing} pixels of the kept word {w.text!r}"
+
+
+@needs_magick
+class TestAnUnreadablePageIsNotAnEmptyOne:
+    """`identify` failing must not look like a page with nothing to cover.
+
+    It answered (0, 0), which reads downstream as a band of no rows: no
+    word fell inside it, no stroke was drawn, and the caller copied the
+    original page out as the finished erasure. Measured byte-identical to
+    the input in both styles, exit status zero, nothing logged, and the
+    agent publishes whatever `erase` hands back.
+    """
+
+    def test_page_size_raises_on_something_that_is_not_an_image(self,
+                                                                tmp_path):
+        junk = tmp_path / "truncated.png"
+        junk.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8)
+        with pytest.raises(RuntimeError):
+            render.page_size(junk)
+
+    def test_page_height_raises_too(self, tmp_path):
+        junk = tmp_path / "junk.png"
+        junk.write_text("not a png")
+        with pytest.raises(RuntimeError):
+            render.page_height(junk)
+
+    def test_erase_refuses_rather_than_copying_the_page(self, tmp_path,
+                                                        monkeypatch):
+        png = tmp_path / "page.png"
+        subprocess.run(["magick", "-size", "300x80", "xc:#edd4bc", "-fill",
+                        "#2a2018", "-draw", "rectangle 20,30 120,50",
+                        "-draw", "rectangle 150,30 260,50", str(png)],
+                       check=True)
+        ws = [Word("kept", left=20, top=30, width=100, height=20, line="1"),
+              Word("gone", left=150, top=30, width=110, height=20, line="1")]
+        monkeypatch.setattr(render, "page_size",
+                            lambda *a, **k: (_ for _ in ()).throw(
+                                RuntimeError("identify failed")))
+        with pytest.raises(RuntimeError):
+            render.erase(png, ws, [0], tmp_path / "out.png", style="whiteout")
+
+
+@needs_magick
+class TestTheStrokeReachesPastItsOwnWord:
+    """A stroke end must clear the displacement applied after it.
+
+    `Displace` runs on the finished mask and can pull an end inwards by up
+    to its amplitude. With a pad drawn from zero, an end retreated inside
+    the word it was drawn for and left a sliver of that word's ink on the
+    page. Whole-box spread cannot see it: a few exposed pixels of a forty
+    pixel box stay under any sane threshold, which is why this reads
+    columns.
+    """
+
+    def test_no_erased_word_keeps_a_column_of_its_ink(self, tmp_path,
+                                                      monkeypatch):
+        png = tmp_path / "row.png"
+        texts = ["which", "is", "the", "white", "shadow", "that", "shall"]
+        words, x, draw = [], 40, []
+        for t in texts:
+            w = 13 * len(t)
+            draw += glyph_marks(x, 26, w, 18)
+            words.append(Word(t, left=x, top=22, width=w, height=26,
+                              line="L0"))
+            x += w + 6
+        subprocess.run(["magick", "-size", f"{x + 40}x90", "xc:#f6f6ef",
+                        "-fill", "#1a1a16", *draw, str(png)], check=True)
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+
+        def darkest_column(image, word):
+            out = subprocess.run(
+                ["magick", str(image), "-crop",
+                 f"{word.width}x{word.height}+{word.left}+{word.top}",
+                 "+repage", "-colorspace", "Gray",
+                 "-resize", f"{word.width}x1!", "-depth", "8", "txt:-"],
+                capture_output=True, text=True, check=True).stdout
+            return min(int(ln.split("gray(")[1].split(")")[0])
+                       for ln in out.splitlines() if "gray(" in ln)
+
+        keep = [3]
+        for seed in range(6):
+            out = render.erase(png, words, keep, tmp_path / f"r{seed}.png",
+                               style="whiteout", seed=seed)
+            for i, word in enumerate(words):
+                if i in keep:
+                    continue
+                # Baseline is 254 on a covered word. The defect this test
+                # exists for, a pad of zero letting Displace pull an end
+                # inside its own word, measured 184 at the worst seed, so a
+                # bar of 120 sat below it and the guard was dead.
+                assert darkest_column(out, word) > 250, (
+                    f"seed {seed} left a column of {word.text!r} uncovered")
+
+
+@needs_magick
+class TestARunTallerThanTheMedianLineIsStillCovered:
+    """A stroke was sized from the page's median leading, not from its own run.
+
+    `tall` came from `pitch` with no floor, so a run whose type is taller
+    than the median line got a stroke sized for the body. Measured on one
+    40px heading over 12px body at a pitch of 20: the stroke drew 16px and
+    left 17 of the heading's 40 rows at full ink, one band above the mark
+    and another below. It reads as deliberate, which is why looking at the
+    gallery never caught it.
+
+    Rows rather than columns, because `darkest_column` collapses a box
+    down its length and a heading covered only through the middle still
+    averages light enough to pass that.
+    """
+
+    def _page(self, tmp_path, head=40, body=12, pitch=20, lines=16):
+        png = tmp_path / "mixed.png"
+        words, draw, y = [], [], 0
+        draw += glyph_marks(40, 24, 420, head - 8)
+        words.append(Word("HEADLINE", left=40, top=20, width=420,
+                          height=head, line="H"))
+        for i in range(lines):
+            y = 20 + head + 30 + i * pitch
+            draw += glyph_marks(40, y + 3, 420, body - 4)
+            words.append(Word(f"w{i}", left=40, top=y, width=420,
+                              height=body, line=f"L{i}"))
+        subprocess.run(["magick", "-size", f"520x{y + pitch + 40}",
+                        "xc:#f6f6ef", "-fill", "#222018", *draw, str(png)],
+                       check=True)
+        return png, words
+
+    def _rows(self, image, word):
+        out = subprocess.run(
+            ["magick", str(image), "-crop",
+             f"{word.width}x{word.height}+{word.left}+{word.top}",
+             "+repage", "-colorspace", "Gray",
+             "-resize", f"1x{word.height}!", "-depth", "8", "txt:-"],
+            capture_output=True, text=True, check=True).stdout
+        return [int(ln.split("gray(")[1].split(")")[0])
+                for ln in out.splitlines() if "gray(" in ln]
+
+    @pytest.mark.parametrize("style", ["whiteout", "black"])
+    def test_a_heading_keeps_no_row_of_its_ink(self, tmp_path, monkeypatch,
+                                               style):
+        # Page coordinates have to survive, and `_frame` moves everything.
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        png, words = self._page(tmp_path)
+        heading = words[0]
+        pitch = words[2].top - words[1].top
+        # Without this the fixture never reaches the clamp and the test
+        # passes for the wrong reason.
+        assert pitch < heading.height, (
+            f"fixture misses the clamp: heading {heading.height}px must be "
+            f"taller than the {pitch}px line pitch")
+        assert min(self._rows(png, heading)) < 200, (
+            "fixture heading carries no ink to cover")
+
+        out = render.erase(png, words, [3], tmp_path / f"{style}.png",
+                           style=style, seed=1)
+        rows = self._rows(out, heading)
+        # Ink reads near 139 where a glyph row is half stem and half paper.
+        # Fluid reads near 254 and a bar near 0, so the surviving band sits
+        # between them whichever style drew it.
+        left = [i for i, v in enumerate(rows) if 60 < v < 200]
+        assert not left, (
+            f"{style} left {len(left)} of {len(rows)} heading rows carrying "
+            f"ink, at {left}")
+
+
+@needs_magick
+class TestTheFluidStaysNearlyOpaque:
+    """`GHOST_FLOOR` is what bounds how far the fluid thins, and was loose.
+
+    The erased-word checks ask whether a word's ink survives, and the
+    blurred ground under the fluid lightens it enough to pass them on its
+    own. Swept, every floor down to fully transparent passed all 19 render
+    tests, so the one constant standing between the renderer and legible
+    erased text had no guard and its docstring said the checks held from
+    roughly 0.4 upwards.
+
+    Measured on this fixture, the darkest pixel inside an erased word's
+    box: 254 at 0.96, 252 at 0.90, 249 at 0.80, 243 at 0.60, 225 at 0.00.
+    """
+
+    def test_an_erased_word_keeps_no_dark_pixel(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(render, "_frame",
+                            lambda rendered, *a, **k: rendered)
+        png = tmp_path / "lines.png"
+        words, draw = [], []
+        for i in range(12):
+            y = 20 + i * 20
+            draw += glyph_marks(40, y + 2, 420, 8)
+            words.append(Word(f"w{i}", left=40, top=y, width=420, height=12,
+                              line=f"L{i}"))
+        subprocess.run(["magick", "-size", "520x300", "xc:#f6f6ef",
+                        "-fill", "#222018", *draw, str(png)], check=True)
+        assert render.GHOST_FLOOR <= 1.0
+        out = render.erase(png, words, [3], tmp_path / "out.png",
+                           style="whiteout", seed=1)
+        for i, word in enumerate(words):
+            if i == 3:
+                continue
+            darkest = float(subprocess.run(
+                ["magick", str(out), "-crop",
+                 f"{word.width}x{word.height}+{word.left}+{word.top}",
+                 "+repage", "-colorspace", "Gray",
+                 "-format", "%[fx:minima*255]", "info:"],
+                capture_output=True, text=True, check=True).stdout)
+            assert darkest > 250, (
+                f"the fluid over {word.text!r} thinned to {darkest:.1f}, "
+                f"so GHOST_FLOOR={render.GHOST_FLOOR} is too low")
+
+
+class TestPageHeightIsTheHeight:
+    """`page_height` feeds `limit`, which sizes both the window and the band.
+
+    Returning the width is the mutation this repo has been bitten by
+    before, and it is silent on any capture that is not square, which is
+    every real capture. Needs no ImageMagick, so CI runs it.
+    """
+
+    def test_it_is_the_second_of_the_two_numbers(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(render, "page_size", lambda *a, **k: (1100, 5000))
+        assert render.page_height(tmp_path / "shot.png") == 5000
+
+
+class TestIdentifyReportingNothingIsAFailure:
+    def test_a_zero_size_answer_raises(self, tmp_path, monkeypatch):
+        """`identify` can exit cleanly and still say nothing useful.
+
+        The parse path is covered by the truncated-file case above. This
+        is the other half: a reply that parses and reads as a page with no
+        pixels, which is what used to flow downstream as "nothing here to
+        cover".
+        """
+        import subprocess as sp
+
+        class Clean:
+            stdout, stderr, returncode = "0 0\n", "", 0
+
+        monkeypatch.setattr(sp, "run", lambda *a, **k: Clean())
+        monkeypatch.setattr(render.subprocess, "run", lambda *a, **k: Clean())
+        with pytest.raises(RuntimeError):
+            render.page_size(tmp_path / "whatever.png")

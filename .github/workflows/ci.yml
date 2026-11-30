@@ -55,7 +55,6 @@ jobs:
       - name: Report optional tools
         run: |
           magick -version || echo "no ImageMagick 7: render tests will skip"
-          tesseract --version || echo "no Tesseract: OCR tests will skip"
 
       # `just check` and not the commands themselves. The recipes are what the
       # pre-commit and pre-push hooks run, so sharing them is what keeps a

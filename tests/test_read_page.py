@@ -1,9 +1,9 @@
 """The shared page read, and the pairing it has to preserve.
 
 `read_page` hands back words and the image those words are positioned
-against. OCR writes its screenshot over the DOM's capture at a different
-scale, so returning one reader's words beside the other's image would put
-every cover rectangle in the wrong place. These pin that it cannot.
+against. Both readers go through one browser at one scale now, and both
+fill the pair together, so the two cannot come apart. These pin that,
+and pin what each reader is allowed to undo.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import io
 
 import pytest
 
-from redactor import dom, source
+from redactor import dom
 from redactor.source import Word
 
 
@@ -24,8 +24,7 @@ def words(n: int, tag: str = "w"):
 @pytest.fixture
 def readers(monkeypatch, tmp_path):
     """Both readers stubbed, each returning a count the test chooses."""
-    state = {"dom": None, "ocr": [], "steel": None, "refused": False,
-             "ocr_png": tmp_path / "ocr.png"}
+    state = {"dom": None, "steel": None, "refused": False}
 
     def fake_read(url, png, **kw):
         # The real `read` reports through the verdict before it returns, and
@@ -39,10 +38,6 @@ def readers(monkeypatch, tmp_path):
         return dom.Read(state["dom"], str(png), "title", [])
 
     monkeypatch.setattr(dom, "read", fake_read)
-    monkeypatch.setattr(source, "screenshot",
-                        lambda url, png, **kw: state["ocr_png"])
-    monkeypatch.setattr(source, "page_html", lambda url: None)
-    monkeypatch.setattr(source, "from_image", lambda png, **kw: state["ocr"])
     # Without this the suite reaches the live gateway: `read_page` calls
     # `via_steel` on any thin read, and four of these tests did exactly that,
     # passing only because the gateway refuses callers outside a Sprite.
@@ -56,17 +51,9 @@ def readers(monkeypatch, tmp_path):
 class TestReadPage:
     def test_a_good_dom_read_never_reaches_ocr(self, readers, tmp_path):
         readers["dom"] = words(200, "d")
-        readers["ocr"] = words(999, "o")   # would win if it were consulted
         got, shot = dom.read_page("u", tmp_path / "p.png", least=120)
         assert next(w.text for w in got) == "d0"
         assert shot == tmp_path / "p.png"
-
-    def test_ocr_words_come_with_the_ocr_image(self, readers, tmp_path):
-        readers["dom"] = words(50, "d")
-        readers["ocr"] = words(300, "o")
-        got, shot = dom.read_page("u", tmp_path / "p.png", least=120)
-        assert next(w.text for w in got) == "o0"
-        assert shot == readers["ocr_png"]
 
     def test_dom_words_are_never_paired_with_the_ocr_image(self, readers,
                                                            tmp_path):
@@ -74,13 +61,11 @@ class TestReadPage:
         # only way to return anything here would be DOM words against the
         # screenshot OCR just wrote over them.
         readers["dom"] = words(50, "d")
-        readers["ocr"] = words(30, "o")
         assert dom.read_page("u", tmp_path / "p.png", least=120) is None
 
     def test_a_thin_page_passes_when_the_caller_allows_it(self, readers,
                                                            tmp_path):
         readers["dom"] = words(50, "d")
-        readers["ocr"] = words(30, "o")
         got, shot = dom.read_page("u", tmp_path / "p.png", least=20)
         assert len(got) == 50
         assert shot == tmp_path / "p.png"
@@ -88,20 +73,8 @@ class TestReadPage:
     def test_neither_reader_answering_is_not_an_erasure(self, readers,
                                                         tmp_path):
         readers["dom"] = None
-        readers["ocr"] = []
         assert dom.read_page("u", tmp_path / "p.png", least=20) is None
 
-    def test_read_page_honours_the_challenge_predicate(
-            self, readers, monkeypatch, tmp_path):
-        # Named for the plumbing, because that is all it can show: it stubs
-        # out the predicate that decides. Whether the real list matches a
-        # real interstitial is `TestEveryPhraseCarriesAPage`, which exists
-        # because this test's old name hid a phrase that matched nothing.
-        readers["dom"] = None
-        readers["ocr"] = [Word(t) for t in
-                          ["Verifying", "you", "are", "human", "This", "may", "take", "a", "few", "seconds"]]
-        monkeypatch.setattr(dom, "is_challenge", lambda ws, **k: True)
-        assert dom.read_page("u", tmp_path / "p.png", least=1) is None
 
 
 class TestRankerSaysWhy:
@@ -154,42 +127,6 @@ class TestRankerSaysWhy:
         pool, words = self._pool()
         rank.by_model(pool, words, "u", connection="chosen-by-caller")
         assert seen["connection"] == "chosen-by-caller"
-
-
-class TestTearSparesTheType:
-    """The torn edge may wander in the margin and nowhere else."""
-
-    def _span(self):
-        # Two words flush against each other, as a justified line sets them.
-        return [Word("is", left=100, top=50, width=20, height=12),
-                Word("shall", left=124, top=50, width=40, height=12)]
-
-    def test_the_mask_is_forced_opaque_over_the_words(self, monkeypatch,
-                                                      tmp_path):
-        from redactor import render
-        drawn = []
-        monkeypatch.setattr(render, "_run", drawn.append)
-        words = self._span()
-        mask = tmp_path / "m.png"
-        # chip origin sits 7px left and above the run, the tear's reach
-        render._spare_the_type(mask, [0, 1], words, left=93, top=43,
-                               magick="magick")
-        rect = next(c[c.index("-draw") + 1] for c in drawn if "-draw" in c)
-        assert rect == "rectangle 7,7 71,19"
-
-    def test_the_rectangle_covers_every_word_in_the_run(self, monkeypatch,
-                                                        tmp_path):
-        # The right edge has to come from the last word, not the first: the
-        # bug this guards published a poem ending in "shal".
-        from redactor import render
-        drawn = []
-        monkeypatch.setattr(render, "_run", drawn.append)
-        words = self._span()
-        render._spare_the_type(tmp_path / "m.png", [0, 1], words,
-                               left=100, top=50, magick="magick")
-        rect = next(c[c.index("-draw") + 1] for c in drawn if "-draw" in c)
-        right = int(rect.split()[-1].split(",")[0])
-        assert right == 64                      # 124 + 40 - 100
 
 
 class TestSpelledInitialisms:
@@ -563,7 +500,7 @@ class TestSteelBranchInReadPage:
     """Every branch of the Steel stage, none of which the suite reached."""
 
     def _run(self, monkeypatch, tmp_path, dom_words, steel_read, least=120):
-        from redactor import dom, source
+        from redactor import dom
 
         def fake_read(url, png, **kw):
             if kw.get("html") is not None:
@@ -573,10 +510,6 @@ class TestSteelBranchInReadPage:
 
         monkeypatch.setattr(dom, "read", fake_read)
         monkeypatch.setattr(dom, "via_steel", lambda url, log=None: "<html>x")
-        monkeypatch.setattr(source, "screenshot",
-                            lambda url, png, **kw: tmp_path / "ocr.png")
-        monkeypatch.setattr(source, "page_html", lambda url: None)
-        monkeypatch.setattr(source, "from_image", lambda png, **kw: [])
         said = []
         got = dom.read_page("u", tmp_path / "page.png", least=least,
                             log=said.append)
@@ -688,65 +621,19 @@ INTERSTITIAL_TEXT = ("Just a moment Verifying you are human This may take a "
 INTERSTITIAL = INTERSTITIAL_TEXT.split()
 
 
-class TestOcrCannotUndoARefusal:
-    """A refusal has to reach the reader that runs after it.
+class TestARefusalIsReportedNotSwallowed:
+    """A refusal and an empty read both arrive at the caller as None.
 
-    Measured before this: the DOM refused a 198-word consent wall, OCR read
-    the same pixels eleven lines later, and `read_page` published them. Both
-    outcomes arrive at the caller as None, so the refusal had nowhere to go.
+    Measured before the verdict existed: the DOM refused a 198-word
+    consent wall, the reader after it read the same page, and `read_page`
+    published it. The refusal had nowhere to go. Which reader runs next
+    has changed since, and the log line is what still tells the two
+    outcomes apart.
     """
-
-    def test_a_page_the_dom_refused_is_not_published_by_ocr(
-            self, readers, tmp_path):
-        # Ordinary prose from OCR, carrying no wall or challenge wording, so
-        # the refusal is the only thing that can refuse it. Given the wall
-        # text instead, this passed with the refusal deleted, because the
-        # consent list caught it: coverage that reads as coverage and holds
-        # nothing. OCR of an interstitial under a site's own masthead is the
-        # real shape of the leak.
-        readers["dom"] = None
-        readers["refused"] = True
-        readers["ocr"] = [Word(t) for t in BODY * 30]
-        assert len(readers["ocr"]) >= 120, "must clear `least` to be a leak"
-        assert not dom.is_challenge([w.text for w in readers["ocr"]],
-                                    consent=True), \
-            "these words must be publishable, or the refusal is not what fails"
-        assert dom.read_page("u", tmp_path / "p.png", least=120) is None
-
-    def test_a_page_the_dom_could_not_read_is_still_read_by_ocr(
-            self, readers, tmp_path):
-        # The counterpart, and the reason the two cases cannot be merged.
-        # OCR exists for the page the DOM could not read, such as a page
-        # that is an image of text. Refusing both deletes the fallback
-        # instead of guarding it.
-        readers["dom"] = None
-        readers["refused"] = False
-        readers["ocr"] = words(200, "o")
-        got = dom.read_page("u", tmp_path / "p.png", least=120)
-        assert got is not None and len(got[0]) == 200
-
-    def test_ocr_gets_the_consent_test_after_a_verified_read_too(
-            self, readers, tmp_path):
-        # Keyed to the DOM's verdict instead, this published. The DOM can
-        # filter an overlay correctly, keep a few real body words, and
-        # report nothing wrong -- and OCR then reads the overlay off the
-        # screenshot, because OCR has no furniture filter to apply.
-        readers["dom"] = words(5, "d")
-        readers["refused"] = False
-        readers["ocr"] = [Word(t) for t in WALL * 20]
-        assert dom.read_page("u", tmp_path / "p.png", least=120) is None
-
-    def test_a_page_with_no_wall_in_it_still_reads(self, readers, tmp_path):
-        # The counterpart, so "refuse everything" cannot pass for a fix.
-        readers["dom"] = words(5, "d")
-        readers["ocr"] = [Word(t) for t in BODY * 30]
-        got = dom.read_page("u", tmp_path / "p.png", least=120)
-        assert got is not None and len(got[0]) == len(BODY) * 30
 
     def test_the_log_tells_a_refusal_from_a_thin_read(self, readers, tmp_path):
         readers["dom"] = None
         readers["refused"] = True
-        readers["ocr"] = []
         said = []
         dom.read_page("u", tmp_path / "p.png", least=120, log=said.append)
         assert any("refused the page" in m for m in said)
@@ -1039,7 +926,6 @@ class TestSteelIsNotAskedToRouteAroundARefusal:
                             lambda url, log=None: asked.append(url))
         readers["dom"] = None
         readers["refused"] = True
-        readers["ocr"] = []
         assert dom.read_page("u", tmp_path / "p.png", least=120) is None
         assert asked == []
 
@@ -1053,7 +939,6 @@ class TestSteelIsNotAskedToRouteAroundARefusal:
         monkeypatch.setattr(dom, "via_steel", steel)
         readers["dom"] = None
         readers["refused"] = False
-        readers["ocr"] = []
         dom.read_page("u", tmp_path / "p.png", least=120)
         assert asked == ["u"], "this is the case Steel exists for"
 
@@ -1116,17 +1001,17 @@ class TestTheChallengeListStaysOffOrdinaryEnglish:
 class TestSteelsRefusalCostsSteelsRead:
     """Whose pixels were refused decides what the refusal costs.
 
-    A refusal from the local browser stops everything, because OCR reads
-    those same pixels. A refusal Steel collects is about Steel's machines
-    and its own fetch, so it costs Steel's read. Returning None for it
-    dropped a page the local browser had read and not refused, which is the
-    distinction the whole arrangement rests on, inverted.
+    A refusal from the local browser is a verdict on the page this browser
+    rendered, so it stops everything. A refusal Steel collects is about
+    Steel's own machines and its own fetch, so it costs Steel's read.
+
+    With two readers it costs the page as well, because nothing runs after
+    Steel. A third reader used to answer for the page neither of these
+    could read. What still separates a refusal from markup that would not
+    parse is the log, and both now end in no words at all.
     """
 
     def _run(self, monkeypatch, tmp_path, steel_refuses, dom_words):
-        from redactor import source
-        shots = []
-
         def fake_read(url, png, **kw):
             verdict = kw.get("verdict")
             if kw.get("html") is not None:
@@ -1138,58 +1023,27 @@ class TestSteelsRefusalCostsSteelsRead:
 
         monkeypatch.setattr(dom, "read", fake_read)
         monkeypatch.setattr(dom, "via_steel", lambda url, log=None: "<html>x")
-        monkeypatch.setattr(source, "screenshot",
-                            lambda url, png, **kw: shots.append(png) or png)
-        monkeypatch.setattr(source, "page_html", lambda url: None)
-        monkeypatch.setattr(source, "from_image",
-                            lambda png, **kw: words(300, "o"))
         said = []
         got = dom.read_page("u", tmp_path / "p.png", least=120,
                             log=said.append)
-        return got, shots, said
+        return got, said
 
-    def test_a_thin_local_read_still_reaches_ocr(
+    def test_a_steel_refusal_is_logged_as_steels_own(
             self, monkeypatch, tmp_path):
-        # The page the fix broke. An image-of-text page renders a 50-word
-        # caption here, Steel's datacenter address draws an interstitial,
-        # and OCR is the reader that exists for exactly this page.
-        got, shots, said = self._run(monkeypatch, tmp_path,
-                                     steel_refuses=True,
-                                     dom_words=words(50, "d"))
-        assert got is not None, \
-            "the local browser read this page and did not refuse it"
-        assert len(got[0]) == 300
-        assert shots, "OCR has to have actually run"
+        got, said = self._run(monkeypatch, tmp_path, steel_refuses=True,
+                              dom_words=words(50, "d"))
+        assert got is None
         assert any("its read is dropped" in m for m in said)
-
-    def test_a_local_read_of_nothing_also_reaches_ocr(
-            self, monkeypatch, tmp_path):
-        got, _, _ = self._run(monkeypatch, tmp_path, steel_refuses=True,
-                              dom_words=None)
-        assert got is not None and len(got[0]) == 300
 
     def test_markup_that_would_not_parse_says_so_instead(
             self, monkeypatch, tmp_path):
         # The two Steel failures read the same from here and mean different
         # things, so the log has to separate them.
-        got, _, said = self._run(monkeypatch, tmp_path, steel_refuses=False,
-                                 dom_words=None)
-        assert got is not None
+        got, said = self._run(monkeypatch, tmp_path, steel_refuses=False,
+                              dom_words=words(50, "d"))
+        assert got is None
         assert any("would not read" in m for m in said)
         assert not any("its read is dropped" in m for m in said)
-
-    def test_only_the_local_refusal_stops_the_readers(
-            self, readers, tmp_path, monkeypatch):
-        # The other side of the same rule, so "never stop" cannot pass for
-        # a fix either.
-        asked = []
-        monkeypatch.setattr(dom, "via_steel",
-                            lambda url, log=None: asked.append(url))
-        readers["dom"] = None
-        readers["refused"] = True
-        readers["ocr"] = [Word(t) for t in BODY * 30]
-        assert dom.read_page("u", tmp_path / "p.png", least=120) is None
-        assert asked == []
 
 
 # One page per phrase. The list is incomplete by construction, so what can
@@ -1320,7 +1174,6 @@ class TestTheReaderRunsWithoutALog:
     """
 
     def _run(self, monkeypatch, tmp_path, steel_read, **kw):
-        from redactor import source
 
         def fake_read(url, png, **called):
             if called.get("html") is not None:
@@ -1329,18 +1182,13 @@ class TestTheReaderRunsWithoutALog:
 
         monkeypatch.setattr(dom, "read", fake_read)
         monkeypatch.setattr(dom, "via_steel", lambda url, log=None: "<html>x")
-        monkeypatch.setattr(source, "screenshot",
-                            lambda url, png, **k: tmp_path / "ocr.png")
-        monkeypatch.setattr(source, "page_html", lambda url: None)
-        monkeypatch.setattr(source, "from_image",
-                            lambda png, **k: words(300, "o"))
         # No `log=`, which is the default and what the crash needed.
         return dom.read_page("u", tmp_path / "p.png", least=120, **kw)
 
     def test_markup_that_will_not_read_does_not_raise(
             self, monkeypatch, tmp_path):
         got = self._run(monkeypatch, tmp_path, lambda png: None)
-        assert got is not None and len(got[0]) == 300
+        assert got is None
 
     def test_a_refusal_from_steel_does_not_raise_either(
             self, monkeypatch, tmp_path):
@@ -1348,7 +1196,7 @@ class TestTheReaderRunsWithoutALog:
             return None
 
         got = self._run(monkeypatch, tmp_path, steel)
-        assert got is not None and len(got[0]) == 300
+        assert got is None
 
     def test_a_steel_read_that_wins_does_not_raise(
             self, monkeypatch, tmp_path):
@@ -1437,9 +1285,6 @@ class TestASectionAskedForByNameIsNotSubstituted:
     """Steel answering a different question must not win on word count."""
 
     def _run(self, monkeypatch, tmp_path, steel_found, section="§ 107"):
-        from redactor import source
-        shots = []
-
         def fake_read(url, png, **kw):
             verdict = kw.get("verdict")
             if kw.get("html") is not None:
@@ -1452,10 +1297,6 @@ class TestASectionAskedForByNameIsNotSubstituted:
 
         monkeypatch.setattr(dom, "read", fake_read)
         monkeypatch.setattr(dom, "via_steel", lambda url, log=None: "<html>x")
-        monkeypatch.setattr(source, "screenshot",
-                            lambda url, png, **k: shots.append(png) or png)
-        monkeypatch.setattr(source, "page_html", lambda url: None)
-        monkeypatch.setattr(source, "from_image", lambda png, **k: [])
         said = []
         got = dom.read_page("u", tmp_path / "p.png", least=100,
                             section=section, log=said.append)
@@ -1549,9 +1390,8 @@ class TestAWallLeavesTheFallbacksTheirTurn:
     through a residential proxy. A paywall is not that.
     """
 
-    def _run(self, monkeypatch, tmp_path, dom_walled, ocr_words):
-        from redactor import source
-        asked, shots = [], []
+    def _run(self, monkeypatch, tmp_path, dom_walled):
+        asked = []
 
         def fake_read(url, png, **kw):
             verdict = kw.get("verdict")
@@ -1561,30 +1401,15 @@ class TestAWallLeavesTheFallbacksTheirTurn:
         monkeypatch.setattr(dom, "read", fake_read)
         monkeypatch.setattr(dom, "via_steel",
                             lambda url, log=None: asked.append(url))
-        monkeypatch.setattr(source, "screenshot",
-                            lambda url, png, **k: shots.append(png) or png)
-        monkeypatch.setattr(source, "page_html", lambda url: None)
-        monkeypatch.setattr(source, "from_image", lambda png, **k: ocr_words)
         got = dom.read_page("u", tmp_path / "p.png", least=120)
-        return got, asked, shots
+        return got, asked
 
-    def test_a_walled_dom_read_still_reaches_steel_and_ocr(
+    def test_a_walled_dom_read_still_reaches_steel(
             self, monkeypatch, tmp_path):
-        got, asked, shots = self._run(monkeypatch, tmp_path, dom_walled=True,
-                                      ocr_words=words(300, "o"))
+        # The wall costs the read that met it. Steel fetches from its own
+        # machines, so it may be able to pay its way in.
+        _, asked = self._run(monkeypatch, tmp_path, dom_walled=True)
         assert asked == ["u"], "steel may be able to pay its way in"
-        assert shots, "and OCR gets its turn too"
-        assert got is not None and len(got[0]) == 300
-
-    def test_a_wall_in_the_ocr_words_is_the_end_of_it(
-            self, monkeypatch, tmp_path):
-        # OCR is the last reader, so there is nothing left to fall back to
-        # and the appeal would be the poem.
-        wall = [Word(t) for t in
-                ("Subscribe to continue reading " * 40).split()]
-        got, _, _ = self._run(monkeypatch, tmp_path, dom_walled=False,
-                              ocr_words=wall)
-        assert got is None
 
     def test_a_challenge_still_stops_everything(self, readers, tmp_path,
                                                 monkeypatch):
@@ -1593,7 +1418,6 @@ class TestAWallLeavesTheFallbacksTheirTurn:
                             lambda url, log=None: asked.append(url))
         readers["dom"] = None
         readers["refused"] = True
-        readers["ocr"] = [Word(t) for t in BODY * 30]
         assert dom.read_page("u", tmp_path / "p.png", least=120) is None
         assert asked == []
 
