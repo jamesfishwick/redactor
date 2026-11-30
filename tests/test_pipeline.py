@@ -2324,6 +2324,183 @@ class TestTheConstraintsTheCodeArguesFor:
         assert render._runs([0, 1], one) == [[0, 1]]
 
 
+class TestShortlist:
+    """The ranker used to get a prefix of a uniform draw."""
+
+    def test_the_ranker_never_sees_the_same_poem_twice(self):
+        """A thin rung used to hand it copies. On one page the ballad rung is
+        fourteen poems wide and the ranker was given sixty-two candidates
+        that were one distinct poem, then asked which was best."""
+        from redactor import ladder
+        from redactor.candidates import Candidate
+        from redactor.source import Word
+
+        words = [Word(t, left=0, top=0, width=9, height=9, line="l")
+                 for t in ["a", "whale", "the", "harpoon"]]
+
+        class OnePoem:
+            # Real weights: `_mean_weight` refuses a weightless space now,
+            # because that is a wiring failure and not a draw to rank.
+            weights = (1.0, 0.5, 0.25, 0.9)
+
+            def count(self):
+                return 1
+
+            def sample(self, k, rng=None):
+                return [Candidate(((0, 1),), 1)] * k
+
+        got = ladder._draw(OnePoem(), words, patterns=None, scheme=None,
+                           sample=60, max_draws=400, deadline=float("inf"),
+                           rng=None)
+        assert len({c.lines for c in got}) == len(got) == 1
+
+    def test_a_spent_space_stops_the_draw(self):
+        """Forty thousand draws of a space with nothing left in it is the
+        rung's whole budget spent finding what the first batch already had."""
+        from redactor import ladder
+        from redactor.candidates import Candidate
+        from redactor.source import Word
+
+        words = [Word(t, left=0, top=0, width=9, height=9, line="l")
+                 for t in ["a", "whale"]]
+
+        class OnePoem:
+            def __init__(self):
+                # Real weights, because a weightless space is a wiring failure
+                # and `_mean_weight` now says so. A fake that carries None
+                # exercises a path production cannot reach.
+                self.weights = [1.0, 0.5]
+                self.draws = 0
+
+            def count(self):
+                return 1
+
+            def sample(self, k, rng=None):
+                self.draws += 1
+                return [Candidate(((0, 1),), 1)] * k
+
+        space = OnePoem()
+        ladder._draw(space, words, patterns=["01"], scheme=None, sample=60,
+                     max_draws=40000, deadline=float("inf"), rng=None)
+        # One empty batch no longer ends it, because a weighted draw repeats
+        # its favourites while plenty is still unseen. A space holding one poem
+        # still runs out within a few batches of the threshold.
+        assert space.draws <= ladder.DRY_BATCHES + 2, (
+            f"kept drawing a spent space {space.draws} times")
+
+    def test_the_shortlist_is_the_best_of_a_bigger_pool(self, monkeypatch):
+        from redactor import ladder
+        from redactor.source import Word
+
+        words = [Word(t, left=0, top=0, width=9, height=9, line="l")
+                 for t in ["the", "harpoon", "a", "whale"]]
+
+        class FakeSpace:
+            def __init__(self):
+                self.weights = [0.1, 1.0, 0.1, 1.0]
+                self.asked = []
+
+            def count(self):
+                return 10_000
+
+            def sample(self, k, rng=None):
+                from redactor.candidates import Candidate
+                self.asked.append(k)
+                return [Candidate(((0, 2),), 1), Candidate(((1, 3),), 1)]
+
+        space = FakeSpace()
+        got = ladder._draw(space, words, patterns=None, scheme=None, sample=1,
+                           max_draws=100, deadline=float("inf"), rng=None)
+        assert space.asked == [ladder.OVERSAMPLE * 1], \
+            "drew the shortlist, not the pool"
+        assert got[0].lines == ((1, 3),), "kept the dull pair over the vivid one"
+
+
+class TestShortlistOrdering:
+    """`_mean_weight` must score what the sampler scores."""
+
+    def _words(self, n):
+        from redactor.source import Word
+        return [Word(t) for t in MOBY[:n]]
+
+    def _space(self, weights):
+        class FakeSpace:
+            pass
+        s = FakeSpace()
+        s.weights = list(weights)
+        return s
+
+    def test_the_sort_agrees_with_the_table_not_with_an_average(self):
+        """Geometric, because a cell accumulates a product.
+
+        An arithmetic mean orders differently: these two poems swap places
+        between the two means, and the sampler prefers the one the product
+        prefers. `test_the_pair_counts_in_this_docstring_reproduce` measures how
+        far apart the two orders run on a real space.
+        """
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        # One poem of four even words, one with a single very bad word. Equal
+        # arithmetic mean, different product, and the bad word is the case the
+        # weighting exists to catch.
+        space = self._space([0.55, 0.55, 0.55, 0.55, 1.0, 0.9, 0.2, 0.1])
+        even = Candidate(((0, 1, 2, 3),), 1)
+        spiky = Candidate(((4, 5, 6, 7),), 1)
+        import statistics
+        # Identical arithmetic mean by construction, so an average cannot tell
+        # these apart and the assertion below can only pass on the product.
+        assert (statistics.fmean([0.55] * 4)
+                == pytest.approx(statistics.fmean([1.0, 0.9, 0.2, 0.1])))
+        assert ladder._mean_weight(space, even) > ladder._mean_weight(space, spiky), (
+            "an average ranked the poem with a dud word level with a steady one")
+
+    def test_the_sort_is_per_word_not_a_total(self):
+        """A total ranks by how few words a poem keeps.
+
+        Weights sit in (0, 1], so a product shrinks with every word. Two good
+        words would beat six fair ones on the total while being the thinner
+        poem.
+        """
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        space = self._space([1.0, 1.0] + [0.5] * 6)
+        short = Candidate(((0, 1),), 1)
+        long_ = Candidate(((2, 3, 4, 5, 6, 7),), 1)
+        import math
+        assert math.prod([1.0, 1.0]) > math.prod([0.5] * 6)
+        # Per word the two-word poem is better, which is what the sort reports.
+        assert ladder._mean_weight(space, short) > ladder._mean_weight(space, long_)
+        # And the gap is the per-word one, not the product one.
+        assert ladder._mean_weight(space, long_) == 0.5
+        assert ladder._mean_weight(space, short) == 1.0
+
+    def test_a_space_without_weights_is_a_wiring_failure(self):
+        """Not a silent zero.
+
+        Reading the attribute defensively meant a `Space` built without
+        `weights=` scored every candidate 0.0, both sorts became no-ops, and
+        the rung paid the full tenfold draw for an arbitrary order.
+        """
+        import pytest
+
+        from redactor import ladder
+        from redactor.candidates import Candidate, Space
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        # A real Space, because `Space.__init__` sets `weights` to None and an
+        # object with no attribute at all is not what production can hand over.
+        # The earlier version of this test used such an object, so swapping the
+        # raise back to a zero left it passing.
+        words = [Word(t) for t in MOBY[:12]]
+        space = Space(words, FORMS["lune"], max_runs=2)
+        assert space.weights is None
+        with pytest.raises(ValueError, match="no weights"):
+            ladder._mean_weight(space, Candidate(((0, 1),), 1))
+
+
 class TestTheLadderPrefersLength:
     """A one-line form must not sit above a five-line one.
 
@@ -2389,3 +2566,30 @@ class TestAnEmptyPageStillReturnsNothing:
         from redactor import ladder
 
         assert ladder.climb([], max_runs=2, budget_s=1.0) is None
+
+
+class TestDescribe:
+    """The sentence published beside a poem has to scope its own number.
+
+    A rhymed rung's pool is the count for the one rhyme class the climb
+    settled on, not for the form. On one page the classes tried sum to
+    9,447 couplets where the winning class holds 8,700, so "erasures of
+    this page satisfy it" read as a count of the form and was a count of
+    one rhyme.
+    """
+
+    def test_a_rhymed_rung_says_which_rhyme_its_count_is_for(self):
+        from redactor.ladder import Rung, describe
+
+        said = describe(Rung("couplet", True, 8700, []))
+        assert "8,700" in said
+        assert "on that rhyme" in said
+
+    def test_an_unrhymed_rung_claims_the_whole_form(self):
+        """The qualifier is wrong on a form with no scheme, where the count
+        really is every erasure fitting it."""
+        from redactor.ladder import Rung, describe
+
+        said = describe(Rung("tanka", False, 4825, []))
+        assert "4,825" in said
+        assert "on that rhyme" not in said
