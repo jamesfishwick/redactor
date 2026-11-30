@@ -2238,3 +2238,123 @@ class TestALineIsARowOfInkAndTheGapsInIt:
                     assert dom._line_ids(raw) == by_line_box(raw), frag
             finally:
                 browser.close()
+
+
+class TestFurnitureInsideTheMarkedArticle:
+    """Two things the article marker cannot refuse.
+
+    `MARK_ARTICLE` finds the container holding the article and the extractor
+    keeps what is inside it, which is a question about node identity and the
+    right one for anything outside. A control and a follow trailer are both
+    inside: the button sits in the article's own markup, and the trailer is
+    an ordinary paragraph an extractor run over the rendered DOM keeps. Both
+    reached a pool on a live BBC article.
+    """
+
+    def _chrome(self, html):
+        import pytest
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        from redactor import dom
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1100,
+                                                  "height": 2000})
+                page.set_content(html)
+                raw = page.evaluate(dom.EXTRACT)
+            finally:
+                browser.close()
+        return {w["t"]: w["chrome"] for w in raw}
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_button_label_is_not_prose(self):
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<button aria-label='Save'><span>Save</span></button>"
+            "<p>Daphne saved the pudding for the winter.</p>"
+            "</article></body></html>")
+        assert "Save" in got, "the fixture never produced the button label"
+        assert got["Save"], "a button label reached the pool"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_follow_trailer_is_furniture(self):
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<p>Follow us on "
+            "<a href='https://www.facebook.com/x'>Facebook</a> and "
+            "<a href='https://x.com/y'>X</a>.</p>"
+            "</article></body></html>")
+        for word in ("Follow", "Facebook", "X"):
+            assert got.get(word), f"{word!r} reached the pool"
+        assert not got["steamed"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_list_built_share_row_is_furniture(self):
+        """The commonest share-row markup. Judged at the innermost block each
+        `li` holds one platform, so the count never reaches two."""
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<ul class='share'>"
+            "<li><a href='https://www.facebook.com/x'>Facebook</a></li>"
+            "<li><a href='https://x.com/y'>X</a></li>"
+            "</ul></article></body></html>")
+        for word in ("Facebook", "X"):
+            assert got.get(word), f"{word!r} reached the pool as prose"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_div_per_icon_share_row_is_furniture(self):
+        """The same hole one tag down, a row of nested divs."""
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<div class='share'>"
+            "<div><a href='https://www.facebook.com/x'>Facebook</a></div>"
+            "<div><a href='https://www.instagram.com/y'>Instagram</a></div>"
+            "</div></article></body></html>")
+        for word in ("Facebook", "Instagram"):
+            assert got.get(word), f"{word!r} reached the pool as prose"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_wrapper_holding_a_share_row_keeps_its_article(self):
+        """`closest` climbs, so the question has to be asked of the row.
+
+        A heading has no `p` or `li` ancestor and bare prose has none
+        either, so both resolve to the wrapper div, and a wrapper on a news
+        page holds the share row as well as the body. Measured before the
+        guard: 23 of 23 words came back furniture, headline included.
+        """
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<div class='article-body'>"
+            "<h1>The harbour at midwinter</h1>"
+            "Daphne steamed the pudding every autumn without fail."
+            "<p>Follow us on "
+            "<a href='https://www.facebook.com/x'>Facebook</a> and "
+            "<a href='https://x.com/y'>X</a>.</p>"
+            "</div></article></body></html>")
+        for word in ("midwinter", "Daphne", "pudding"):
+            assert word in got, f"the fixture never produced {word!r}"
+            assert not got[word], f"{word!r} was called furniture"
+        assert got.get("Facebook"), "the follow row escaped"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_one_social_link_in_a_sentence_is_not_a_row(self):
+        """A paragraph may name a website without being a share bar. The rule
+        wants two distinct platforms, so prose survives."""
+        got = self._chrome(
+            "<!doctype html><html><body><article><p>"
+            "She posted the recipe to "
+            "<a href='https://www.facebook.com/groups/puddings'>a group</a> "
+            "and forgot about it until the winter came round again."
+            "</p></article></body></html>")
+        assert "recipe" in got, "the fixture never produced the prose"
+        assert not got["recipe"]
+        assert not got["winter"]

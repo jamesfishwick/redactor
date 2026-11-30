@@ -41,6 +41,70 @@ EXTRACT = r"""() => {
     '[class*=paywall i]', '[class*=modal i]', '[class*=popup i]',
     '[class*=banner i]', '[class*=notice i]',
   ].join(',');
+  // A control is not prose, and the article marker cannot refuse one: a
+  // button sits inside the article container, so it is inside the marked
+  // box. Its label reads like a word and behaves like a word, and a BBC
+  // share row put "Save" into the pool from inside a <button
+  // aria-label="Save"> on a page whose article uses the same word. No page
+  // writes its article inside a button.
+  const CONTROL = 'button,select,option,label,summary,[role=button],[role=tab]';
+  // Hosts a "follow us" trailer links to. The trailer is an ordinary <p>
+  // inside the article, so it matches no furniture selector and the article
+  // marker keeps it. Two or more distinct platforms in one row is a share
+  // row rather than a sentence that happens to name a website.
+  const SOCIAL = ['facebook.', 'twitter.', '//x.com', 'instagram.', 'tiktok.',
+                  'youtube.', 'youtu.be', 'linkedin.', 'whatsapp.', 'wa.me',
+                  'threads.net', 'bsky.app', 'reddit.', 'pinterest.',
+                  'snapchat.', 't.me/', 'mastodon', 'tumblr.'];
+  const BLOCK = 'p,li,ul,ol,figcaption,footer,div,h1,h2,h3,h4,h5,h6,'
+              + 'section,article';
+  const WORDCH = /[\p{L}\p{N}]/u;
+  // Whether a block shows a word that is not a link's label. A share row
+  // shows none: everything in it is something to click. A sentence that
+  // happens to link to a platform shows the prose around the link.
+  const showsProse = (el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n, out = '';
+    while ((n = w.nextNode())) {
+      const link = n.parentElement && n.parentElement.closest('a');
+      if (link && el.contains(link)) continue;
+      out += n.nodeValue;
+    }
+    return WORDCH.test(out);
+  };
+  // The platforms a block links to. `own` drops the links inside its child
+  // blocks, which belong to those children rather than to it.
+  const hosts = (block, own) => {
+    const hit = new Set();
+    for (const a of block.querySelectorAll('a[href]')) {
+      if (own && a.parentElement.closest(BLOCK) !== block) continue;
+      const h = a.getAttribute('href').toLowerCase();
+      for (const s of SOCIAL) if (h.includes(s)) hit.add(s);
+    }
+    return hit;
+  };
+  const socialRow = (el) => {
+    let block = el.closest(BLOCK);
+    if (!block) return false;
+    // A block with prose of its own is judged on its own links. `closest`
+    // climbs, so a heading or a bare run of prose resolves to the wrapper
+    // div, and a wrapper on a news page holds the share row as well as the
+    // body. Counting the row's links against it took a measured 23 of 23
+    // words as furniture, headline included.
+    if (showsProse(block)) return hosts(block, true).size >= 2;
+    // Nothing here but link labels, so the row may be wider than this
+    // block. Climb while that holds, because a row built as <ul><li><a>
+    // puts one platform in each <li> and matched nothing when the innermost
+    // block had the last word. A row of one <div> per icon escaped the same
+    // way. The climb stops at the first block showing prose, which is what
+    // keeps it inside the row.
+    while (block.parentElement) {
+      const up = block.parentElement.closest(BLOCK);
+      if (!up || showsProse(up)) break;
+      block = up;
+    }
+    return hosts(block, false).size >= 2;
+  };
   const out = [];
   const HEADING = new Set(['H1','H2','H3','H4','H5','H6']);
   let section = 0;
@@ -56,7 +120,8 @@ EXTRACT = r"""() => {
     if (style.visibility === 'hidden' || style.display === 'none') continue;
     const marked = document.querySelector('[data-redactor-article]');
     const outside = marked && !parent.closest('[data-redactor-article]');
-    const furniture = outside || !!parent.closest(CHROME);
+    const furniture = outside || !!parent.closest(CHROME)
+                      || !!parent.closest(CONTROL) || socialRow(parent);
     // One rect per line the node wraps onto, which is the line box the
     // layout engine used. A word's own box is its glyphs. The line box is
     // what decides where the next line starts, and telling two lines apart
