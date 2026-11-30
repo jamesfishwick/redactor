@@ -1383,6 +1383,117 @@ class TestTheCaptureLosesWhatTheFilterDropped:
         assert "hide" not in seen
 
 
+# What a reader of the finished capture can still see. Computed visibility
+# rather than the inline style, because the whole class of bug here is a
+# style that was set and did not take.
+PAINTED = r"""() => {
+  const out = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = walk.nextNode())) {
+    const p = n.parentElement;
+    if (!p || !n.data.trim()) continue;
+    const s = getComputedStyle(p);
+    if (s.visibility === 'visible' && s.display !== 'none') {
+      out.push(n.data.trim());
+    }
+  }
+  return out.join(' ');
+}"""
+
+# Every box on the page, so a hide that moves the layout is visible as a
+# difference. The word boxes were measured before `HIDE` runs.
+BOXES = r"""() => [...document.body.querySelectorAll('*')].map((e) => {
+  const r = e.getBoundingClientRect();
+  return [Math.round(r.x), Math.round(r.y),
+          Math.round(r.width), Math.round(r.height)];
+})"""
+
+
+@pytest.mark.allow_subprocess
+class TestHideRunsInABrowser:
+    """`HIDE` executed, not grepped.
+
+    Every other test of it searches its source text, which cannot see a
+    style that is set and does not take. Three shipped bugs had exactly
+    that shape: a descendant declaring `visibility: visible`, a `transition`
+    outranking `!important`, and a guard whose inversion left both of the
+    substrings a test looked for.
+    """
+
+    def _after(self, html, hide=True):
+        pytest.importorskip("playwright")
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 900, "height": 600})
+                page.set_content(html)
+                raw = page.evaluate(dom.EXTRACT)
+                before = page.evaluate(BOXES)
+                count = page.evaluate(dom.HIDE) if hide else 0
+                return {
+                    "raw": raw,
+                    "count": count,
+                    "moved": page.evaluate(BOXES) != before,
+                    "painted": page.evaluate(PAINTED),
+                }
+            finally:
+                browser.close()
+
+    BANNER = ("<div class='cookie-bar'><p class='blurb'>"
+              "We value your privacy deeply today</p></div>")
+    ARTICLE = ("<article data-redactor-article><p>The designers had spent "
+               "three years on a game about settlement and the map.</p>"
+               "</article>")
+
+    def test_the_article_is_still_painted_afterwards(self):
+        """The guard that spares the article's ancestors. Inverting it
+        leaves both substrings a grep looks for and blanks the page."""
+        got = self._after(f"<body><aside>Sidebar junk</aside>"
+                          f"{self.ARTICLE}</body>")
+        assert "The designers had spent" in got["painted"]
+
+    def test_the_furniture_is_gone_afterwards(self):
+        """A count of what was touched proves nothing. This reads what a
+        screenshot would show."""
+        got = self._after(f"<body>{self.BANNER}{self.ARTICLE}</body>")
+        assert "We value your privacy" not in got["painted"]
+        assert "The designers had spent" in got["painted"]
+
+    def test_a_descendant_declaring_visible_still_goes(self):
+        """`visibility` inherits, but inheritance only supplies a value
+        where the child declares none."""
+        got = self._after(
+            "<style>.cookie-bar .blurb{visibility:visible}</style>"
+            f"<body>{self.BANNER}{self.ARTICLE}</body>")
+        assert "We value your privacy" not in got["painted"]
+
+    def test_a_transition_does_not_outlast_the_hide(self):
+        """A `transition` declaration outranks `!important`, so the old
+        value holds for its duration and the shutter fires inside it."""
+        got = self._after(
+            "<style>.consent-box{transition:all .4s ease}</style>"
+            "<body><div class='consent-box'>Accept all cookies to continue"
+            f"</div>{self.ARTICLE}</body>")
+        assert "Accept all cookies" not in got["painted"]
+
+    def test_the_layout_does_not_move(self):
+        """`display:none` takes an element out of the flow and every word
+        below it moves, while the boxes were measured before this ran."""
+        got = self._after(f"<body>{self.BANNER}{self.ARTICLE}</body>")
+        assert not got["moved"], "a hide that reflows invalidates every box"
+
+    def test_a_control_goes_with_the_rest(self):
+        """`EXTRACT` calls a button furniture through `CONTROL`. A second
+        selector list knew only about CHROME."""
+        got = self._after(
+            f"<body>{self.ARTICLE}<button>Save this for later</button>"
+            "</body>")
+        assert "Save this for later" not in got["painted"]
+
+
 class TestTheConsentGuardWatchesWhatGetsPublished:
     """CONSENT is asked of the drawn section, where CHALLENGE takes the
     document.
