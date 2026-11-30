@@ -7,6 +7,19 @@ The agent writes this file. It was pruned once by hand, after the reader
 learned to skip page furniture: several early entries had erased a cookie
 banner or a nav bar rather than an article.
 
+## 2026-11-30-011000
+
+```
+supernatural)
+is going on in and out
+via this website
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-30-011000/erasure.png)
+
+haiku, from <https://www.nmlpodcast.com/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-30-011000)
+
+---
 ## 2026-11-30-010808
 
 ```
