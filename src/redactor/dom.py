@@ -266,6 +266,23 @@ def is_wall(words) -> bool:
     return any(phrase in head for phrase in WALL)
 
 
+def is_consent(words) -> bool:
+    """Is a consent dialog standing in front of the article?
+
+    Judged on the whole list, where CHALLENGE and WALL take the opening
+    eighty words. A consent dialog sits under the site's own masthead, so
+    there is no opening to window on. Measured, with the window applied:
+    eighty words of filler ahead of one hid every phrase in it.
+
+    Its own function because its scope differs from CHALLENGE's. A
+    challenge is asked of the document, since an interstitial replaces the
+    page. This is asked of the drawn section, since it guards what gets
+    published and the drawn section is what gets published.
+    """
+    whole = " ".join(str(getattr(w, "text", w)).lower() for w in words)
+    return any(phrase in whole for phrase in CONSENT)
+
+
 def is_challenge(words, consent: bool = False) -> bool:
     """Is this the wrong page? `consent` widens it to consent-wall wording.
 
@@ -284,10 +301,7 @@ def is_challenge(words, consent: bool = False) -> bool:
     head = " ".join(lower[:80])
     if any(phrase in head for phrase in CHALLENGE):
         return True
-    if not consent:
-        return False
-    whole = " ".join(lower)
-    return any(phrase in whole for phrase in CONSENT)
+    return consent and is_consent(words)
 
 
 def read(url: str, png, *, width: int = 1100, height: int = 1400,
@@ -382,7 +396,19 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             # nothing, so a page with no words comes back unrefused.
             body = ([w["t"] for w in raw if not (body_only and w["chrome"])]
                     or [w["t"] for w in raw])
-            refused = is_challenge(body, consent=rescued)
+            # CHALLENGE and WALL read one list, which is the fix here: they
+            # were drawn from different scopes and then compared, so a page
+            # could be judged a wall on evidence the refusal never saw.
+            #
+            # CONSENT stays on the drawn section, because it guards what
+            # gets published and the drawn section is what gets published.
+            # Widened to the document it refuses an article for a cookie
+            # bar in its own footer: measured on a three-section page whose
+            # wrapper tripped the furniture filter, with one TCF bar in the
+            # last section, the document-wide read dropped all 12 seeds
+            # where the drawn section published 9 of them.
+            refused = (is_challenge(body)
+                       or (rescued and is_consent([w["t"] for w in kept])))
             walled = is_wall(body)
             if verdict is not None:
                 verdict.refused = refused
