@@ -223,8 +223,15 @@ def document(png: str, runs, kept, *, style: str, fluid: str,
         page = (f'<image id="page-{tag}" xlink:href="{src}" x="0" y="0" '
                 f'width="{width}" height="{height}"/>')
         band = f'x="0" y="{top}" width="{width}" height="{tall}"'
+        # The kept words come out of this mask as well as out of `spare`.
+        # The ghost rides on this one, and a blurred copy of the page at
+        # full opacity over a kept word is the word gone: measured on a
+        # 12px fixture, the darkest pixel inside a kept box went from 0 to
+        # 21 and the brightest from 250 to 165. `render.py` ran one mask
+        # for both layers and punched the kept boxes out of it once.
         strokes = (f'<mask id="strokes-{tag}" maskUnits="userSpaceOnUse" '
-                   f'{band}>{_rects(runs, "#fff")}</mask>')
+                   f'{band}>{_rects(runs, "#fff")}'
+                   f'{_rects(kept, "#000")}</mask>')
         spare = (f'<mask id="spare-{tag}" maskUnits="userSpaceOnUse" {band}>'
                  f'<rect {band} fill="#fff"/>'
                  f'{_rects(kept, "#000")}</mask>')

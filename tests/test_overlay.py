@@ -327,10 +327,30 @@ class TestTheGhostIsMaskedToTheStrokes:
         assert inside.get("filter") == "url(#ghost-0)"
         assert inside.get("{http://www.w3.org/1999/xlink}href") == "#page-0"
 
-    def test_the_stroke_mask_holds_the_runs(self):
+    def test_the_stroke_mask_shows_the_runs(self):
         mask = spans_of(draw())[0].find(f".//{SVG}mask[@id='strokes-0']")
-        assert rects(mask) == [(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
-                               for x0, y0, x1, y1 in RUNS]
+        white = [r for r in mask.iter(f"{SVG}rect") if r.get("fill") == "#fff"]
+        assert [(int(r.get("x")), int(r.get("y")), int(r.get("width")),
+                 int(r.get("height"))) for r in white] == [
+            (x0, y0, x1 - x0 + 1, y1 - y0 + 1) for x0, y0, x1, y1 in RUNS]
+
+    def test_a_kept_word_is_cut_out_of_the_ghost_too(self):
+        """The ghost is a blurred page at full opacity, so a kept word left
+        in this mask is painted over and nothing afterwards restores it.
+        `spare` holds the fluid off a kept word; this holds the blur off."""
+        mask = spans_of(draw())[0].find(f".//{SVG}mask[@id='strokes-0']")
+        black = [r for r in mask.iter(f"{SVG}rect") if r.get("fill") == "#000"]
+        assert [(int(r.get("x")), int(r.get("y")), int(r.get("width")),
+                 int(r.get("height"))) for r in black] == [
+            (x0, y0, x1 - x0 + 1, y1 - y0 + 1) for x0, y0, x1, y1 in KEPT]
+
+    def test_the_cut_out_comes_after_the_runs_it_subtracts(self):
+        """Mask content paints in document order, so a black rect ahead of
+        the white one it subtracts is overpainted and does nothing."""
+        doc = draw()
+        mask = doc[doc.index('<mask id="strokes-0"'):]
+        mask = mask[:mask.index("</mask>")]
+        assert mask.index('fill="#fff"') < mask.index('fill="#000"')
 
     def test_the_sharp_page_lies_under_the_ghost(self):
         doc = draw()
