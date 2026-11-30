@@ -2356,7 +2356,7 @@ class TestDrawUnderPressure:
         return [Word(t) for t in ["whale", "harpoon", "ocean", "lantern",
                                   "compass", "rigging", "tiller", "fathom"][:n]]
 
-    def test_a_spent_deadline_returns_what_was_vetted(self):
+    def test_a_spent_deadline_returns_what_was_vetted(self, monkeypatch):
         """The draw loop exits *when* the deadline passes, so a filter that
         checks the clock before its first candidate throws away a full pool.
         Measured 0 candidates back against 60 with the clock untouched."""
@@ -2384,13 +2384,12 @@ class TestDrawUnderPressure:
             # the draw loop fills the pool and then finds itself out of time.
             return real() + (0.0 if len(calls) <= 1 else 1e6)
 
-        ladder.time.monotonic = clock
-        try:
-            got = ladder._draw(Pair(), self._words(), patterns=None, scheme="AA",
-                               sample=60, max_draws=400,
-                               deadline=real() + 90, rng=None)
-        finally:
-            ladder.time.monotonic = real
+        # monkeypatch, for the reason the sibling in
+        # `TestTheMetreGatesReject` gives.
+        monkeypatch.setattr(ladder.time, "monotonic", clock)
+        got = ladder._draw(Pair(), self._words(), patterns=None, scheme="AA",
+                           sample=60, max_draws=400,
+                           deadline=real() + 90, rng=None)
         assert got, "a spent deadline threw away a pool that had cleared the gates"
 
     def test_one_batch_of_repeats_does_not_end_a_weighted_draw(self):
