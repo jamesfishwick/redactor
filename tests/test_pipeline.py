@@ -2963,6 +2963,40 @@ class TestRankerContract:
         assert got == "a"
         assert note == "plain and good"
 
+    @pytest.mark.parametrize("sep", [
+        ",", ";", ":", ".", "-", " \u2013", " \u2014", "/", "", " ",
+    ])
+    def test_no_separator_a_model_writes_reaches_the_note(self, sep):
+        """Whatever the class does not eat is published.
+
+        One gallery entry reads `Chosen because: , "dies under radio picks
+        up / signals" turns the death into...` with the comma still on it,
+        because the class took whitespace, colon, period, hyphen and slash
+        and nothing else. Of seven separators tried against it, four got
+        through: a comma, a semicolon, an en dash and an em dash.
+        `note.strip()` cannot help, since it takes whitespace and these are
+        punctuation.
+        """
+        from redactor import rank
+
+        pool = ["a", "b"]
+        got, note = rank._pick(f"1: 4{sep} plain and good\n2: 1 dull", pool)
+        assert got == "a"
+        assert note == "plain and good", f"{sep!r} reached the published note"
+
+    def test_the_sentence_keeps_punctuation_of_its_own(self):
+        """The class eats a separator, not the sentence. A note opening on a
+        quotation mark is the shape the gallery entry above actually wanted,
+        and widening the class must not take the quote with it."""
+        from redactor import rank
+
+        pool = ["a", "b"]
+        got, note = rank._pick(
+            '1: 4, "dies under radio picks up" turns the death\n2: 1 dull',
+            pool)
+        assert got == "a"
+        assert note == '"dies under radio picks up" turns the death'
+
 
 class TestScoreGateDoesNotLeak:
     """A reply too thin to trust must not reach the digit scrape either."""
