@@ -33,21 +33,6 @@ Wave Grateful Dead,” Casale notes.
 quatrain, from <https://chicagonewsjournal.com/riding-along-with-devo-at-macys-100th-thanksgiving-day-parade/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-051812)
 
 ---
-## 2026-11-29-043253
-
-```
-tuck into her late
-grandmother's 52-year-old Christmas
-Daphne Townsend, who
-lived near Tetbury, made her
-family the steamed pudding
-```
-
-![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-29-043253/erasure.png)
-
-tanka, from <https://www.bbc.co.uk/news/articles/cmg46xqg5gglo>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-29-043253)
-
----
 ## 2026-11-29-033734
 
 ```
