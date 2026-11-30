@@ -84,6 +84,52 @@ class TestEnumerator:
     def test_impossible_form_yields_nothing(self):
         assert Enumerator(words(["cat"]), (5, 7, 5), max_runs=2).all() == []
 
+    @pytest.mark.parametrize("name,form", [("pentameter", (10,)),
+                                           ("tetrameter", (8,))])
+    def test_count_applies_the_meter_it_was_given(self, name, form):
+        """`count` read `self.meter` nowhere and answered as if unmetered.
+
+        It returned 2,801 pentameters on this fixture where `all` and
+        `Space` both said 499, and no production path called it with a
+        meter, so the wrong answer sat behind an API nobody used.
+        """
+        from redactor.prosody import METERS
+
+        w = words(MOBY)
+        metered = Enumerator(w, form, max_runs=2, meter=METERS[name])
+        plain = Enumerator(w, form, max_runs=2)
+        assert metered.count() < plain.count(), (
+            "the meter removed nothing, so this fixture cannot tell "
+            "whether it was applied")
+
+    @pytest.mark.parametrize("name,form", [("pentameter", (10,)),
+                                           ("tetrameter", (8,))])
+    @pytest.mark.parametrize("runs", [2, 3])
+    def test_the_two_counts_are_of_the_same_set(self, name, form, runs):
+        """`Enumerator` earns its keep as the check on `Space`.
+
+        That only works while both answer one question. They did not on
+        metered forms: tetrameter at two runs gave 573 from `Space` and 556
+        from `Enumerator.all`, because `all` post-filters with
+        `prosody.scans` and the table tests the pattern alone.
+        """
+        from redactor.candidates import Space
+        from redactor.prosody import METERS
+
+        w = words(MOBY)
+        meter = METERS[name]
+        e = Enumerator(w, form, max_runs=runs, meter=meter)
+        assert e.count() == Space(w, form, max_runs=runs, meter=meter).count()
+
+    def test_all_is_the_smaller_set_and_the_gap_is_the_evidence_gate(self):
+        """Not a disagreement about the form. `scans` wants evidence a line
+        scans at all and refuses one holding a word CMU cannot say."""
+        from redactor.prosody import METERS
+
+        e = Enumerator(words(MOBY), (8,), max_runs=2,
+                       meter=METERS["tetrameter"])
+        assert len(e.all()) < e.count()
+
 
 class TestCandidate:
     def test_render_joins_lines(self):
@@ -1648,6 +1694,34 @@ class TestTypographicApostrophes:
         assert stress("they\u2019re") is not None
 
 
+class TestFormsAndMetersAgree:
+    """`Space._fits` and `Enumerator._fits` are the same test only while
+    every metered form's meter has one part per line.
+
+    Nothing asserted it, and this branch derives RUNGS from FORMS, so a new
+    form is climbed automatically. One missing slash would have reached the
+    unattended run as an IndexError from inside the table build.
+    """
+
+    def test_every_meter_has_one_part_per_line(self):
+        from redactor.prosody import FORMS, METERS
+
+        assert METERS, "no metered forms, so this guards nothing"
+        for name, meter in METERS.items():
+            assert name in FORMS, f"{name} has a meter and no form"
+            assert len(meter.split("/")) == len(FORMS[name]), (
+                f"{name}: {len(FORMS[name])} lines against "
+                f"{len(meter.split('/'))} meter parts")
+
+    def test_a_short_meter_is_refused_rather_than_raising(self):
+        """Both classes answer, and they answer the same."""
+        from redactor.candidates import Enumerator, Space
+
+        w = words(MOBY)
+        assert (Enumerator(w, (4, 4), max_runs=2, meter="01").count()
+                == Space(w, (4, 4), max_runs=2, meter="01").count())
+
+
 class TestWeightsAreValidated:
     """`Space` refuses a weights vector it cannot draw from."""
 
@@ -2042,3 +2116,118 @@ class TestRarityDiscriminates:
             f"a word used 50 times weighs {by['agent']:.4f} against {hapax:.4f}")
         # And the function word still bottoms out below every content word.
         assert by["the"] < by["agent"]
+
+
+class TestTheConstraintsTheCodeArguesFor:
+    """Four rules the modules explain at length and nothing exercised.
+
+    Mutation testing found each of these: deleting the page-line check in
+    `Space.sample`, making `Space._closes` return True always, making
+    `ladder._distinct` return True always, and dropping the page line from
+    `render._runs` all left the whole suite green. Each one breaks real
+    output, so none is an equivalent mutant.
+    """
+
+    def _page(self, repeat=1):
+        from redactor.source import Word
+        src = (MOBY * repeat)
+        return [Word(t, left=0, top=0, width=9, height=9, line=f"l{i // 12}")
+                for i, t in enumerate(src)]
+
+    def _runs_on_the_page(self, idx, words):
+        """Run count computed here rather than read off the candidate.
+
+        `Candidate.runs` is the sampler's own arithmetic, so trusting it
+        would let the sampler grade its own homework.
+        """
+        n = 1
+        for a, b in itertools.pairwise(idx):
+            if b != a + 1 or words[a].line != words[b].line:
+                n += 1
+        return n
+
+    def test_a_sampled_run_never_crosses_a_page_line(self):
+        """`max_runs` counts runs on the page, not runs in the index.
+
+        Words adjacent in the source but set on different page lines are two
+        runs, and the sampler has to charge for the break the same way the
+        table does. Without the check, 500 draws held poems over the cap.
+        """
+        from redactor.candidates import Space
+
+        w = self._page(repeat=3)
+        space = Space(w, (5, 7, 5), max_runs=2)
+        drawn = space.sample(300, __import__("random").Random(1))
+        assert drawn, "the space gave nothing, so the cap was never tested"
+        crossing = 0
+        for c in drawn:
+            idx = c.indices()
+            assert self._runs_on_the_page(idx, w) <= 2, (
+                f"{self._runs_on_the_page(idx, w)} runs over a cap of 2: "
+                f"{[(w[i].text, w[i].line) for i in idx]}")
+            crossing += any(b == a + 1 and w[a].line != w[b].line
+                            for a, b in itertools.pairwise(idx))
+        # Such a pair is legal and costs a run. What matters is that the draw
+        # contains some, because that is the only case the dropped check
+        # changes, and without one this would pass on a sampler ignoring
+        # page lines entirely.
+        assert crossing > 0, "no drawn poem spans a page line; cap untested"
+
+    def test_a_rhymed_draw_actually_rhymes(self):
+        """`_closes` is the rhyme scheme, enforced inside the table.
+
+        It carried no test at all. Made to return True the suite stayed
+        green while every couplet drawn came back unrhymed.
+        """
+        from redactor.candidates import Space
+        from redactor.prosody import rhyme_part
+
+        w = self._page(repeat=3)
+        # `me` and `see` are the fixture's own rhyme, both one syllable.
+        space = Space(w, (5, 5), max_runs=3, scheme="aa",
+                      parts={"a": "IY1"})
+        drawn = space.sample(60, __import__("random").Random(2))
+        assert drawn, "no rhymed poem was drawn, so nothing was checked"
+        for c in drawn:
+            for line in c.lines:
+                last = w[line[-1]].text
+                assert rhyme_part(last) == "IY1", (
+                    f"line ends on {last!r}, which does not rhyme on IY1")
+
+    def test_a_scheme_letter_may_not_rhyme_a_word_with_itself(self):
+        """`_distinct` is what the table cannot see.
+
+        The table matches on rhyme part, and a word's rhyme part equals its
+        own, so a couplet closing twice on `me` is the most common poem in
+        the space. Made to return True, 15 of a 60-poem shortlist did that.
+        """
+        from redactor.candidates import Candidate
+        from redactor.ladder import _distinct
+
+        w = self._page()
+        me = [i for i, x in enumerate(w) if x.text == "me"]
+        assert len(me) >= 2, "the fixture needs the same word twice"
+        same = Candidate(lines=((me[0],), (me[1],)), runs=2)
+        other = Candidate(lines=((me[0],), (36,)), runs=2)
+        assert w[36].text == "see", "the second fixture must rhyme, not repeat"
+        assert not _distinct(same, w, "aa")
+        assert _distinct(other, w, "aa")
+
+    def test_a_rendered_run_breaks_where_the_page_line_does(self):
+        """`render._runs` groups what one brush stroke covers.
+
+        Two words adjacent in the source but set on different page lines are
+        not one stroke, and merging them paints across whatever sits between
+        them. Dropping the check left the suite green.
+        """
+        from redactor.source import Word
+
+        ws = [Word("end", left=400, top=10, width=30, height=12, line="P-10"),
+              Word("next", left=10, top=30, width=30, height=12, line="P-30")]
+        assert ws[0].line != ws[1].line, "the fixture must span two lines"
+        assert render._runs([0, 1], ws) == [[0], [1]]
+        # Same two indices on one line stay one stroke, so the assertion
+        # above is about the line and not about the indices.
+        one = [Word("a", left=10, top=10, width=30, height=12, line="P-10"),
+               Word("b", left=45, top=10, width=30, height=12, line="P-10")]
+        assert render._runs([0, 1], one) == [[0, 1]]
