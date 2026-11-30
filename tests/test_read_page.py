@@ -57,14 +57,14 @@ class TestReadPage:
     def test_a_good_dom_read_never_reaches_ocr(self, readers, tmp_path):
         readers["dom"] = words(200, "d")
         readers["ocr"] = words(999, "o")   # would win if it were consulted
-        got, shot = dom.read_page("u", tmp_path / "p.png", least=120)
+        got, shot, _blocks = dom.read_page("u", tmp_path / "p.png", least=120)
         assert next(w.text for w in got) == "d0"
         assert shot == tmp_path / "p.png"
 
     def test_ocr_words_come_with_the_ocr_image(self, readers, tmp_path):
         readers["dom"] = words(50, "d")
         readers["ocr"] = words(300, "o")
-        got, shot = dom.read_page("u", tmp_path / "p.png", least=120)
+        got, shot, _blocks = dom.read_page("u", tmp_path / "p.png", least=120)
         assert next(w.text for w in got) == "o0"
         assert shot == readers["ocr_png"]
 
@@ -81,7 +81,7 @@ class TestReadPage:
                                                            tmp_path):
         readers["dom"] = words(50, "d")
         readers["ocr"] = words(30, "o")
-        got, shot = dom.read_page("u", tmp_path / "p.png", least=20)
+        got, shot, _blocks = dom.read_page("u", tmp_path / "p.png", least=20)
         assert len(got) == 50
         assert shot == tmp_path / "p.png"
 
@@ -818,7 +818,7 @@ class TestSteelBranchInReadPage:
 
         got, _ = self._run(monkeypatch, tmp_path, words(5, "d"), steel)
         assert got is not None
-        w, shot = got
+        w, shot, _blocks = got
         assert next(x.text for x in w) == "s0"
         # The capture must be the one the winning words were measured against.
         assert shot.name.endswith(".steel.png")
@@ -1812,7 +1812,7 @@ class TestASeedReachesEveryDraw:
         seen = {}
 
         def fake_read_page(url, png, **kw):
-            return [Word("w", width=4)] * 3, tmp_path / "p.png"
+            return [Word("w", width=4)] * 3, tmp_path / "p.png", ()
 
         def fake_climb(words, **kw):
             seen["climb"] = kw.get("rng")
@@ -1851,7 +1851,7 @@ class TestTheSeedReachesTheCli:
                           line="r0")
               for i, t in enumerate(MOBY)]
         monkeypatch.setattr(dom, "read_page",
-                            lambda *a, **k: (ws, tmp_path / "p.png"))
+                            lambda *a, **k: (ws, tmp_path / "p.png", ()))
         monkeypatch.setattr(render, "erase", lambda *a, **k: tmp_path / "e.png")
         out = []
         monkeypatch.setattr("builtins.print",
@@ -1900,6 +1900,72 @@ class TestAPoollessPageSaysSo:
         got, _verdict, said = probe._read(monkeypatch, tmp_path, raw)
         assert got is not None
         assert not any("counted for a form" in m for m in said), said
+
+
+class TestTheRenderIsGivenTheRefusedInk:
+    """`_halo` clamps against the word list, so ink absent from it is ink
+    the clamp cannot see. Both entry points have to hand the obstacles on,
+    and dropping either argument left the suite green."""
+
+    def _ws(self, tmp_path):
+        from test_pipeline import MOBY
+
+        from redactor.source import Word
+        words = [Word(t, left=10 + 40 * i, top=10, width=36, height=12,
+                      line="r0.0")
+                 for i, t in enumerate(MOBY)]
+        blocks = (Word("1965", left=4000, top=10, width=40, height=12,
+                       line="!0"),)
+        return words, blocks
+
+    def test_the_cli_passes_them_to_erase(self, monkeypatch, tmp_path):
+        from redactor import cli, dom, render
+
+        words, blocks = self._ws(tmp_path)
+        seen = {}
+        monkeypatch.setattr(dom, "read_page",
+                            lambda *a, **k: (words, tmp_path / "p.png", blocks))
+
+        def fake_erase(png, ws, keep, dest, **kw):
+            seen["texts"] = [w.text for w in ws]
+            return dest
+
+        monkeypatch.setattr(render, "erase", fake_erase)
+        monkeypatch.setattr("builtins.print", lambda *a, **k: None)
+        cli.main(["u", "--no-llm", "--no-pos", "--seed", "7",
+                  "-o", str(tmp_path)])
+        assert "1965" in seen.get("texts", []), \
+            "the refused box never reached the render"
+
+    def test_the_agent_run_passes_them_to_erase(self):
+        """Read rather than run.
+
+        `run.main` reaches a connector before it reaches the render, and
+        stubbing the whole way there tests the stubs. The repo already
+        walks this module's source for the same reason. What has to hold
+        is that the one `render.erase` call in the publisher hands over
+        the obstacles alongside the words, which is one argument and the
+        thing that was silently droppable.
+        """
+        import ast
+        import inspect
+
+        from redactor import run
+
+        tree = ast.parse(inspect.getsource(run))
+        calls = [n for n in ast.walk(tree)
+                 if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Attribute)
+                 and n.func.attr == "erase"]
+        assert len(calls) == 1, f"{len(calls)} erase calls, expected one"
+        words_arg = calls[0].args[1]
+        assert isinstance(words_arg, ast.List), (
+            "the render is handed `words` alone, so `_halo` cannot clamp "
+            "against the ink the pool refused")
+        names = {e.value.id for e in words_arg.elts
+                 if isinstance(e, ast.Starred)
+                 and isinstance(e.value, ast.Name)}
+        assert names == {"words", "blocks"}, names
 
 
 class TestRunSeedsTheErase:
@@ -2004,6 +2070,46 @@ class TestTheGateRunsAfterTheGrouping:
     hyphenated numeral an 82px one. Grouping first took one Wikipedia read
     from 19 line ids to 11 and its tanka space from 828 to 2,467.
     """
+
+    @pytest.mark.allow_subprocess   # a real layout engine is the subject here
+    def test_furniture_between_kept_words_breaks_the_run(self, tmp_path):
+        """Furniture goes before the grouping, so it leaves no refusal.
+
+        Breaking the id on the pool gate alone covered the numerals and
+        left this: a one-glyph button label between two kept words sat in
+        one run with them, so `_halo` took the bounding box of both and
+        the chip carried the label. Rendered, the poem read "water and"
+        and the image read "water x and".
+        """
+        from redactor import dom
+
+        page = tmp_path / "f.html"
+        page.write_text(
+            "<!doctype html><html><head><style>body{font:16px Georgia}"
+            "button{font:inherit;padding:0;margin:0;border:0;background:none}"
+            "</style></head><body><article><p>a quiet water "
+            "<button>x</button> and salt on the sill</p></article></body>"
+            "</html>")
+        got = dom.read(f"file://{page}", tmp_path / "f.png", body_only=True)
+        assert got is not None, "the fixture page did not read at all"
+        at = {w.text: w for w in got.words}
+        for want in ("water", "and"):
+            assert want in at, f"{want!r} did not survive the read"
+        assert "x" not in at, "the button label reached the pool"
+        assert [o.text for o in got.obstacles] == ["x"], \
+            f"the label was not carried as an obstacle: {got.obstacles}"
+        # An obstacle's id must match no page line, so appending them to
+        # the word list cannot let `_runs` join one to a kept word that
+        # happens to sit beside it in the index.
+        assert not ({o.line for o in got.obstacles}
+                    & {w.line for w in got.words})
+        # Narrow enough that the gap alone does not break the line, which
+        # is what made this invisible to the numeral fixture.
+        gap = at["and"].left - (at["water"].left + at["water"].width)
+        assert gap < at["water"].height, (
+            f"gap {gap} already exceeds the line threshold, so this would "
+            f"pass without any refusal rule")
+        assert at["water"].line != at["and"].line
 
     @pytest.mark.allow_subprocess   # a real layout engine is the subject here
     def test_a_dropped_numeral_does_not_split_its_row(self, tmp_path):

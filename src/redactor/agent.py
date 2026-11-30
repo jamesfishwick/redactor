@@ -173,7 +173,7 @@ def erase_page(url: str, *, out: Path, runs: int = 2,
                         log=lambda m: print(f"  {m}", file=sys.stderr))
     if got is None:
         return None
-    words, shot = got
+    words, shot, blocks = got
 
     # Part-of-speech pruning is not wired into the sampler, so tagging here
     # would load spaCy and change nothing. Contiguity carries the grammar.
@@ -181,7 +181,7 @@ def erase_page(url: str, *, out: Path, runs: int = 2,
                         rungs=rungs or ladder.RUNGS, rng=rng)
     if rung is None:
         return None
-    return words, rung, shot
+    return words, rung, shot, blocks
 
 
 def why_not(url: str) -> str:

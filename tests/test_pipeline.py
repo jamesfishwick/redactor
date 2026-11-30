@@ -1232,11 +1232,20 @@ class TestARunNeverSpansRefusedInk:
             "the fixture must separate them, or this asserts nothing")
         assert render._runs([0, 1], ws) == [[0], [1]], \
             "the two kept words came back as one run"
-        left, _top, right, _bottom = render._halo([0], ws, pad=7)
-        assert right < 100, (
-            f"the halo for `in` reaches {right}, where the refused word "
-            f"starts at 34 and `and` starts at 100")
-        assert left <= 10
+        # The bound is the refused word, not the next kept one. Asserting
+        # `right < 100` passed with the pad seven pixels inside the refused
+        # ink, because the clamp measures to the next survivor and the gap
+        # to that is wide. The refused box has to be in the list the clamp
+        # reads, which is what `Read.obstacles` carries it for.
+        blocked = [*ws, Word("1965", left=34, top=18, width=60, height=26,
+                             line="!0")]
+        _l, _t, right, _b = render._halo([0], blocked, pad=7)
+        assert right <= 34, (
+            f"the halo for `in` reaches {right}, into a refused word that "
+            f"starts at 34")
+        # Without the refused box the same call takes its full pad, which
+        # is the leak this is about.
+        assert render._halo([0], ws, pad=7)[2] > 34
 
     def test_one_run_requires_one_line(self):
         """The companion: same line and adjacent is still one run, so the

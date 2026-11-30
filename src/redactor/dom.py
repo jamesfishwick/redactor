@@ -195,6 +195,20 @@ class Read:
     png: str           # full-page screenshot the boxes refer to
     title: str
     sections: list     # heading index per word, parallel to `words`
+    obstacles: tuple = ()
+    """Boxes the page shows and the pool refused: furniture, off-article
+    text, and tokens no form can count.
+
+    The render needs them and nothing else does. `_halo` pads a restored
+    run until it nearly reaches whatever could be uncovered, and it asks
+    `words` what that is, so ink absent from `words` is ink the clamp
+    cannot see. Measured: a poem reading "in and" published an image
+    reading "in 1  5 and", because the pad to the next kept word is wide
+    where the gap to the refused one is not.
+
+    Carried rather than inferred, since by the time the render runs the
+    only record that a box was ever there is this.
+    """
 
 
 @dataclass
@@ -385,26 +399,29 @@ def _body_words(raw, allowlisted: bool = True):
 LINE_GAP = 1.0
 
 
-def _after_refusals(kept, lines):
-    """`(word, line)` for the words a poem may use, ids broken at a refusal.
+def _ink_runs(boxes, lines, survives):
+    """`(box, line)` for the boxes a poem may use, ids broken at every gap.
 
-    Grouping runs over every box so that a dropped token does not leave a
-    hole the grouper reads as a column. That is the right question for the
-    gap and the wrong one for the run: a word the pool refuses is still ink
-    on the page, so a kept word either side of it belongs to a different
-    stroke.
+    Grouping runs over every box the capture holds, so a dropped one does
+    not leave a hole the grouper reads as a column. That is the right
+    question for the gap and the wrong one for the run: ink the pool
+    refuses is still ink, so a kept word either side of it belongs to a
+    different stroke.
+
+    Every drop breaks the id, not only the ones one filter makes.
+    Furniture goes in `_body_words`, off-article text goes with it, and a
+    token no form can count goes later still, and all three leave ink on
+    the page. Breaking on the last of the three left the other two: a
+    one-glyph button label between two kept words came back whole and
+    opaque in the middle of a restored run, which is the share row this
+    reader carries a selector list to remove.
     """
-    from .source import normalize_ok
-
-    out, bump, dropped = [], 0, False
-    for w, ln in zip(kept, lines, strict=True):
-        if not normalize_ok(w["t"]):
-            dropped = True
-            continue
-        if dropped:
+    out, bump = [], 0
+    for b, ln in zip(boxes, lines, strict=True):
+        if not survives(b):
             bump += 1
-            dropped = False
-        out.append((w, f"{ln}.{bump}"))
+            continue
+        out.append((b, f"{ln}.{bump}"))
     return out
 
 
@@ -484,7 +501,7 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 "`playwright install chromium`.")
         return None
 
-    from .source import Word
+    from .source import Word, normalize_ok
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--no-sandbox"])
@@ -508,6 +525,9 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             raw = page.evaluate(EXTRACT)
             title = page.title()
             seen = len(raw)
+            # Kept whole, not counted, because the render needs the boxes
+            # the filters below are about to drop.
+            seen_boxes = list(raw)
             rescued = False
             if body_only:
                 raw, why, rescued = _body_words(raw, bool(body))
@@ -585,27 +605,37 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
     # year left 40px and a hyphenated numeral 82px. Grouping first takes one
     # Wikipedia read from 19 line ids to 11 and its tanka space from 828 to
     # 2,467.
-    lines = _page_lines([(w["x"], w["y"], w["w"], w["h"]) for w in kept])
-    # A refused token still has ink. Two kept words either side of one are
-    # not a single stroke: `render._runs` would group them, `_halo` would
-    # restore the bounding box of both, and the chip cropped from the page
-    # carries whatever stood between them. Measured on a fixture whose poem
-    # read "in and", the published image read "in 1965 and".
-    #
-    # So the gap is measured on every box, which is what stops a hole
-    # reading as a column, and the id is broken where a refusal falls
-    # between survivors, which is what keeps the run honest. The run count
-    # `max_runs` charges then matches the chips the page shows.
-    for w, line in _after_refusals(kept, lines):
+    # Every box the capture holds, in page order. The words are the subset
+    # the pool accepted and the rest are the obstacles. Grouped over all of
+    # them so a hole does not read as a column, and broken at each one so a
+    # run never spans ink the page still shows.
+    inside = _within(seen_boxes, clip)
+    final = {(b["x"], b["y"], b["w"], b["h"]) for b in kept
+             if normalize_ok(b["t"])}
+    lines = _page_lines([(b["x"], b["y"], b["w"], b["h"]) for b in inside])
+
+    def survives(b):
+        return (b["x"], b["y"], b["w"], b["h"]) in final
+
+    for b, line in _ink_runs(inside, lines, survives):
         words.append(Word(
-            text=w["t"],
-            # Boxes are reported against the page, the capture starts at the
-            # clip, so positions move with it.
-            left=w["x"] - clip["x"], top=w["y"] - clip["y"],
-            width=w["w"], height=w["h"],
+            text=b["t"],
+            # Boxes are reported against the page, the capture starts at
+            # the clip, so positions move with it.
+            left=b["x"] - clip["x"], top=b["y"] - clip["y"],
+            width=b["w"], height=b["h"],
             line=line,
         ))
-        sections.append(w.get("sec", 0))
+        sections.append(b.get("sec", 0))
+
+    # What the page shows and no word stands for. `line` carries a prefix
+    # no page line produces, so nothing can join one to a kept word that
+    # happens to sit beside it in the index.
+    obstacles = tuple(
+        Word(text=b["t"], left=b["x"] - clip["x"], top=b["y"] - clip["y"],
+             width=b["w"], height=b["h"], line=f"!{n}")
+        for n, b in enumerate(inside) if not survives(b))
+
     if not words:
         # The last silent exit in this function. `normalize_ok` wants an
         # ASCII letter, so a Cyrillic, Greek or CJK page loses every word
@@ -616,7 +646,7 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             log(f"none of the {len(kept)} words read can be counted for a "
                 f"form, so there is no pool")
         return None
-    return Read(words, str(png), title, sections)
+    return Read(words, str(png), title, sections, obstacles)
 
 
 # Mozilla Readability used to run here, fetched from a CDN, to mark the
@@ -901,8 +931,12 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     caller erasing one page on request can set it low; one publishing
     unattended should not.
 
-    Returns `(words, screenshot path)`, or None when neither reader found
-    enough. Both callers went through here rather than keeping a copy, because
+    Returns `(words, screenshot path, obstacles)`, or None when neither
+    reader found enough. The obstacles are the boxes the page shows and no
+    word stands for, which only the render needs: `_halo` pads a run until
+    it nearly reaches whatever could be uncovered, and it cannot clamp
+    against ink that left the word list. OCR returns none, since the words
+    it drops are rows it never positioned. Both callers went through here rather than keeping a copy, because
     the copy that lived in the CLI stayed on OCR through every improvement the
     DOM path gained and quietly read a different page from the agent.
 
@@ -915,13 +949,14 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     from . import source
 
     words = shot = None
+    blocks = ()
     # The section is chosen inside the read, not after it. The capture is
     # clipped to whatever was chosen, so asking afterwards would clip to the
     # wrong part of the page and then look for the section in it.
     judged = Verdict()
     got = read(url, png, width=width, section=section, log=log, verdict=judged)
     if got is not None:
-        shot, words = Path(got.png), got.words
+        shot, words, blocks = Path(got.png), got.words, got.obstacles
         if section and len(words) < least and log:
             log(f"section {section!r} gave {len(words)} words")
 
@@ -1002,7 +1037,8 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
                     log(f"steel landed on {again.title!r}, not "
                         f"{got.title!r}, so its read is refused")
             else:
-                shot, words = Path(again.png), again.words
+                shot, words, blocks = (Path(again.png), again.words,
+                                       again.obstacles)
 
     if words is None or len(words) < least:
         if log:
@@ -1023,7 +1059,7 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
             if is_challenge([w.text for w in ocr], consent=True):
                 return None
             if words is None or len(ocr) > len(words):
-                words = ocr
+                words, blocks = ocr, ()
         except Exception:  # noqa: BLE001 - OCR is already the fallback
             if words is None:
                 return None
@@ -1036,4 +1072,4 @@ def read_page(url: str, png, *, width: int = 1100, height: int = 5000,
     # that reaches it is under `least` and refused here.
     if words is None or len(words) < least:
         return None
-    return words, shot
+    return words, shot, blocks

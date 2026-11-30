@@ -61,6 +61,7 @@ def main(argv=None) -> int:
     if args.no_image:
         words = source.from_html(args.url)
         shot = None
+        blocks = ()
     else:
         # A low bar, unlike the agent's: this page was asked for by name, so
         # a thin one is the caller's business rather than a reason to refuse.
@@ -70,7 +71,7 @@ def main(argv=None) -> int:
             print("could not read that page, or it answered with a bot "
                   "challenge", file=sys.stderr)
             return 1
-        words, shot = got
+        words, shot, blocks = got
     print(f"source: {len(words)} words from {args.url}", file=sys.stderr)
     if len(words) < 20:
         print("too little text to erase", file=sys.stderr)
@@ -89,7 +90,7 @@ def main(argv=None) -> int:
         for i in keep:
             print(words[i].text)
         if shot is not None:
-            dest = render.erase(shot, words, keep, args.out / "erasure.png",
+            dest = render.erase(shot, [*words, *blocks], keep, args.out / "erasure.png",
                                 style=args.style, seed=args.seed,
                                 color=args.fluid)
             print(f"\nwrote {dest}", file=sys.stderr)
@@ -120,7 +121,7 @@ def main(argv=None) -> int:
             for i in keep:
                 print(words[i].text)
             if shot is not None:
-                dest = render.erase(shot, words, keep, args.out / "erasure.png",
+                dest = render.erase(shot, [*words, *blocks], keep, args.out / "erasure.png",
                                     style=args.style, seed=args.seed,
                                     color=args.fluid)
                 print(f"\nwrote {dest}", file=sys.stderr)
@@ -149,7 +150,7 @@ def main(argv=None) -> int:
         print(compare.report(attempts, words))
         best = next((a.poem for a in reversed(attempts) if a.poem), None)
         if shot is not None and best is not None:
-            dest = render.erase(shot, words, best.indices(),
+            dest = render.erase(shot, [*words, *blocks], best.indices(),
                                 args.out / "erasure.png", style=args.style,
                                 seed=args.seed, color=args.fluid)
             print(f"\nwrote {dest}", file=sys.stderr)
@@ -174,7 +175,7 @@ def main(argv=None) -> int:
 
     dest = None
     if shot is not None:
-        dest = render.erase(shot, words, chosen.indices(),
+        dest = render.erase(shot, [*words, *blocks], chosen.indices(),
                             args.out / "erasure.png", style=args.style,
                             seed=args.seed, color=args.fluid)
         print(f"\nwrote {dest}", file=sys.stderr)

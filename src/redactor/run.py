@@ -101,7 +101,7 @@ def main(argv=None) -> int:
     url = job.url
     via = getattr(job, "via", "")
     asker = getattr(job, "asker", "")
-    words, rung, shot = got
+    words, rung, shot, blocks = got
     note = ""
     chosen = None
     if not args.no_llm:
@@ -112,7 +112,10 @@ def main(argv=None) -> int:
     if chosen is None:
         chosen = rank.arbitrary(rung.candidates)
 
-    image = render.erase(shot, words, chosen.indices(),
+    # Appended, so every index in `chosen` still points where it did and
+    # `_halo` can clamp against ink the pool refused. Their line ids carry
+    # a prefix no page line produces, so no run can reach one.
+    image = render.erase(shot, [*words, *blocks], chosen.indices(),
                          args.out / "erasure.png", style=args.style,
                          seed=args.seed, color=args.fluid)
     poem = chosen.render(words)
