@@ -2501,6 +2501,310 @@ class TestShortlistOrdering:
             ladder._mean_weight(space, Candidate(((0, 1),), 1))
 
 
+class TestDrawUnderPressure:
+    """What `_draw` returns when the budget runs out or the space thins."""
+
+    def _words(self, n=4):
+        from redactor.source import Word
+        # Distinct words, because the rhyme gate rejects two lines closing on
+        # the same one and would reject every candidate here.
+        return [Word(t) for t in ["whale", "harpoon", "ocean", "lantern",
+                                  "compass", "rigging", "tiller", "fathom"][:n]]
+
+    def test_a_spent_deadline_returns_what_was_vetted(self, monkeypatch):
+        """The draw loop exits *when* the deadline passes, so a filter that
+        checks the clock before its first candidate throws away a full pool.
+        Measured 0 candidates back against 60 with the clock untouched."""
+        import time
+
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        class Pair:
+            def __init__(self):
+                self.weights = [1.0, 0.9, 0.8, 0.7]
+
+            def count(self):
+                return 10 ** 6
+
+            def sample(self, k, rng=None):
+                return [Candidate(((0,), (1,)), 2), Candidate(((2,), (3,)), 2)] * k
+
+        real = time.monotonic
+        calls = []
+
+        def clock():
+            calls.append(1)
+            # Normal for the first reading, past the deadline after that, so
+            # the draw loop fills the pool and then finds itself out of time.
+            return real() + (0.0 if len(calls) <= 1 else 1e6)
+
+        # monkeypatch, for the reason the sibling in
+        # `TestTheMetreGatesReject` gives.
+        monkeypatch.setattr(ladder.time, "monotonic", clock)
+        got = ladder._draw(Pair(), self._words(), patterns=None, scheme="AA",
+                           sample=60, max_draws=400,
+                           deadline=real() + 90, rng=None)
+        assert got, "a spent deadline threw away a pool that had cleared the gates"
+
+    def test_one_batch_of_repeats_does_not_end_a_weighted_draw(self):
+        """A weighted sampler shows its favourites first, so early batches
+        repeat while plenty is still unseen. On the 1,521-poem lune space of the
+        Moby fixture one empty batch stops the draw at 385 to 469 distinct
+        poems, three stops it at 606 to 675, and a uniform draw reaches 1,485
+        to 1,505."""
+        from redactor import ladder
+        from redactor.candidates import Candidate
+
+        class Slow:
+            """One new poem, then a batch of nothing but repeats, and so on.
+
+            The first repeat lands on batch two, which is what makes the single
+            empty batch and the run of three tell apart. An earlier version of
+            this fake gave new poems on both of the first two batches, so the
+            first repeat fell on batch three and the assertion below held even
+            with the threshold at one.
+            """
+
+            def __init__(self):
+                self.weights = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3]
+                self.batches = 0
+
+            def count(self):
+                return 10 ** 6
+
+            def sample(self, k, rng=None):
+                self.batches += 1
+                i = min((self.batches - 1) // 2, len(self.weights) - 2)
+                return [Candidate(((i,), (i + 1,)), 2)] * k
+
+        space = Slow()
+        got = ladder._draw(space, self._words(8), patterns=None, scheme="AA",
+                           sample=4, max_draws=60, deadline=float("inf"),
+                           rng=None)
+        assert space.batches > 2, (
+            f"stopped after {space.batches} batches on the first repeat")
+        assert len({c.lines for c in got}) >= 2
+
+
+class TestDeadlineGrace:
+    def test_a_rejected_best_candidate_does_not_empty_the_rung(self, monkeypatch):
+        """Checking the clock after the append is not enough on its own. The
+        parser rejects a real share of what reaches it, so when the
+        best-weighted candidate is one of those the break still fired on an
+        empty `kept` and the rung came back with nothing."""
+        import time
+
+        from redactor import ladder
+        from redactor.candidates import Candidate
+        from redactor.source import Word
+
+        words = [Word(t) for t in ["whale", "harpoon", "ocean", "lantern"]]
+
+        class Pool:
+            def __init__(self):
+                self.weights = [1.0, 0.9, 0.8, 0.7]
+
+            def count(self):
+                return 10 ** 6
+
+            def sample(self, k, rng=None):
+                return [Candidate(((0,), (1,)), 2),
+                        Candidate(((2,), (3,)), 2)] * k
+
+        # The metre gates are patched on the module so `_draw` keeps the
+        # signature production uses. The parser rejects the first line it sees
+        # and accepts everything after, which is the case that emptied the rung.
+        seen = []
+
+        def violations(line):
+            seen.append(line)
+            return 5.0 if len(seen) == 1 else 0.0
+
+        real = time.monotonic
+        calls = []
+
+        def clock():
+            calls.append(1)
+            return real() + (0.0 if len(calls) <= 1 else 1e6)
+
+        # monkeypatch, because `ladder.time` is the real `time` module and
+        # the assignment used to sit outside the try. A failure between the
+        # two left the whole process with a patched clock.
+        monkeypatch.setattr(ladder, "scans", lambda line, pat: True)
+        monkeypatch.setattr(ladder, "violations", violations)
+        monkeypatch.setattr(ladder.time, "monotonic", clock)
+        got = ladder._draw(Pool(), words, patterns=["01", "01"], scheme=None,
+                           sample=60, max_draws=400,
+                           deadline=real() + 90, rng=None)
+        assert got, "a rejected best candidate emptied the rung"
+        assert len(seen) <= 2 * (ladder.DEADLINE_GRACE + 1), (
+            f"the grace is unbounded: {len(seen)} lines parsed after the deadline")
+
+
+class TestTheMetreGatesReject:
+    """Both gates in `_draw` must drop what they are there to drop.
+
+    The restructure moved the cheap stress check onto the pool and the parser
+    behind the shortlist, and for a while nothing failed when either stopped
+    rejecting: `pool += [c for c in new if cheap(c)]` becoming `pool += new`,
+    `if parses(c)` becoming an unconditional append, and `return pool[:sample]`
+    losing its slice all passed the whole suite.
+    """
+
+    def _words(self):
+        from redactor.source import Word
+        return [Word(t) for t in ["whale", "harpoon", "ocean", "lantern",
+                                  "compass", "rigging"]]
+
+    def _space(self, batches):
+        from redactor.candidates import Candidate
+
+        class Scripted:
+            """Hands out a fixed script of batches, then repeats the last."""
+
+            def __init__(self):
+                self.weights = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+                self.n = 0
+
+            def count(self):
+                return 10 ** 6
+
+            def sample(self, k, rng=None):
+                out = batches[min(self.n, len(batches) - 1)]
+                self.n += 1
+                return [Candidate(lines, len(lines)) for lines in out]
+
+        return Scripted()
+
+    def test_a_candidate_the_cheap_gate_rejects_never_reaches_the_pool(self):
+        from redactor import ladder
+
+        good, bad = ((0,), (1,)), ((2,), (3,))
+        space = self._space([[good, bad]])
+        # Only the first candidate scans. The gate is the only thing that can
+        # keep the other out of the pool.
+        ladder_scans, ladder_viol = ladder.scans, ladder.violations
+        ladder.scans = lambda line, pat: line[0] in ("whale", "harpoon")
+        # The parser accepts everything here, so `cheap` is the only gate that
+        # can reject. Leaving the real one in made it reject both, since
+        # espeak is absent and a failed parse now costs its candidate.
+        ladder.violations = lambda line: 0.0
+        try:
+            got = ladder._draw(space, self._words(), patterns=["01", "01"],
+                               scheme=None, sample=10, max_draws=40,
+                               deadline=float("inf"), rng=None)
+        finally:
+            ladder.scans, ladder.violations = ladder_scans, ladder_viol
+        assert {c.lines for c in got} == {good}, (
+            f"the cheap gate let {len(got)} candidates through")
+
+    def test_a_candidate_the_parser_rejects_never_reaches_the_shortlist(self):
+        from redactor import ladder
+
+        good, bad = ((0,), (1,)), ((2,), (3,))
+        space = self._space([[bad, good]])
+        ladder_scans, ladder_viol = ladder.scans, ladder.violations
+        ladder.scans = lambda line, pat: True
+        # The parser is the only gate that can tell these apart.
+        # Both lines of a candidate are parsed, so the stub has to accept
+        # every word of the one it means to pass.
+        ladder.violations = (
+            lambda line: 0.0 if line[0] in ("whale", "harpoon") else 5.0)
+        try:
+            got = ladder._draw(space, self._words(), patterns=["01", "01"],
+                               scheme=None, sample=10, max_draws=40,
+                               deadline=float("inf"), rng=None)
+        finally:
+            ladder.scans, ladder.violations = ladder_scans, ladder_viol
+        assert {c.lines for c in got} == {good}, (
+            f"the parser gate let {len(got)} candidates through")
+
+    def test_the_shortlist_is_cut_to_the_sample(self, monkeypatch):
+        """`return pool` without the slice handed the ranker the whole 10x
+        pool, which is the cost the shortlist exists to bound."""
+        from redactor import ladder
+
+        many = [((i,), ((i + 1) % 6,)) for i in range(6)]
+        space = self._space([many])
+        monkeypatch.setattr(ladder, "scans", lambda line, pat: True)
+        got = ladder._draw(space, self._words(), patterns=None, scheme=None,
+                           sample=2, max_draws=40,
+                           deadline=float("inf"), rng=None)
+        assert len(got) == 2, f"the shortlist came back {len(got)} long"
+
+    def test_the_violation_threshold_is_the_gate(self):
+        """Raising `max_viols` out of the way must change what survives."""
+        from redactor import ladder
+
+        space = self._space([[((0,), (1,)), ((2,), (3,))]])
+        ladder_scans, ladder_viol = ladder.scans, ladder.violations
+        ladder.scans = lambda line, pat: True
+        # Both lines of a candidate are parsed, so the stub has to accept
+        # every word of the one it means to pass.
+        ladder.violations = (
+            lambda line: 0.0 if line[0] in ("whale", "harpoon") else 5.0)
+        try:
+            strict = ladder._draw(space, self._words(), patterns=["01", "01"],
+                                  scheme=None, sample=10, max_draws=40,
+                                  deadline=float("inf"), rng=None, max_viols=1)
+            loose = ladder._draw(self._space([[((0,), (1,)), ((2,), (3,))]]),
+                                 self._words(), patterns=["01", "01"],
+                                 scheme=None, sample=10, max_draws=40,
+                                 deadline=float("inf"), rng=None, max_viols=99)
+        finally:
+            ladder.scans, ladder.violations = ladder_scans, ladder_viol
+        assert len(strict) == 1
+        assert len(loose) == 2, "the threshold made no difference"
+
+
+class TestTheRhymedDrawIsReached:
+    """Nothing in the suite walked the rhymed rung's draw.
+
+    A planted raise on that line left the whole suite passing, and so did
+    dropping the weighting from the Space built there. This branch put a throw
+    behind `_mean_weight`, so a mis-wire on that path is now an exception out
+    of `climb` on the first rungs rather than a silent zero.
+    """
+
+    def _rhyming_page(self):
+        from redactor.source import Word
+
+        base = ("the whale was in the sea and so the boat would flee away to sea "
+                "a harpoon in the night the lantern burning bright with light "
+                "the captain saw the shore and called for one tide more "
+                "the sailor at the wheel could hear the breakers peal ")
+        return [Word(t) for t in (base * 6).split()]
+
+    def test_a_couplet_page_reaches_the_rhymed_draw(self):
+        import random
+
+        from redactor import ladder
+        from redactor.candidates import Space
+
+        words = self._rhyming_page()
+        drew = []
+        real = ladder.Space
+
+        def recording(*a, **kw):
+            # The scoring pass builds spaces without weights, the draw with
+            # them. Only the second reaches the code this test is about.
+            if kw.get("weights") is not None:
+                drew.append(kw.get("ask"))
+            return real(*a, **kw)
+
+        ladder.Space = recording
+        try:
+            got = ladder.climb(words, max_runs=2, budget_s=30.0,
+                               rng=random.Random(2), rungs=("couplet",))
+        finally:
+            ladder.Space = real
+        assert got is not None, "the fixture no longer admits a couplet"
+        assert drew, "the rhymed rung drew from an unweighted space"
+        assert all(a and a > 0 for a in drew), drew
+        assert isinstance(Space(words[:10], (5, 3, 5), max_runs=1).count(), int)
+
+
 class TestTheLadderPrefersLength:
     """A one-line form must not sit above a five-line one.
 
