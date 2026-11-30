@@ -690,6 +690,10 @@ class TestARefusalIsAboutThePageNotTheDraw:
     section carrying it holds eight words. So `read` came back unrefused
     and `read_page` handed the url to Steel, which is the one thing a
     challenge is supposed to prevent.
+
+    The two explanatory sections are long enough to put the page over
+    `SECTION_CAP`, which is the size that draws at all: under the cap the
+    whole pool is read and this difference cannot arise.
     """
 
     def _page(self):
@@ -699,11 +703,12 @@ class TestARefusalIsAboutThePageNotTheDraw:
                     for i, t in enumerate(text.split())]
         # The wording sits in a short section, the way a block page puts
         # its headline above two long explanatory ones.
+        long_ = (dom.SECTION_CAP // 2) // 13 + 1
         return (part("Sorry you have been blocked from this website", 0)
                 + part("Why have I been stopped here and what the operator "
-                       "can do about it " * 20, 1)
+                       "can do about it " * long_, 1)
                 + part("You can email the site owner to let them know you "
-                       "were prevented from reading " * 20, 2))
+                       "were prevented from reading " * long_, 2))
 
     def test_the_draw_cannot_reach_the_wording(self):
         # The premise. Without it the test below passes on a page where
@@ -1231,12 +1236,19 @@ class TestTheConsentGuardWatchesWhatGetsPublished:
         the whole pool when only one run clears its floor. So a one-section
         page cannot tell the two scopes apart: the drawn words and the
         document are then the same list.
+
+        Each section is sized so the page clears `SECTION_CAP`, which is
+        what makes it draw at all: under the cap the whole pool is read and
+        the two scopes are again the same list.
         """
+        from redactor import dom
+
+        per = dom.SECTION_CAP // max(1, sections - 1) + 1
         raw, y = [], 0
         for sec in range(sections):
-            words = (self.BODY * 12)[:200]
+            words = (self.BODY * (per // len(self.BODY) + 2))[:per]
             if sec == sections - 1:
-                words = (self.BODY * 12)[:180] + self.BAR
+                words = words[:per - len(self.BAR)] + self.BAR
             for t in words:
                 raw.append({"t": t, "x": 10, "y": y, "w": 40, "h": 12,
                             "chrome": True, "tag": "P", "sec": sec})
