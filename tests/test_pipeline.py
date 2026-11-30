@@ -1552,3 +1552,97 @@ class TestIdentifyReportingNothingIsAFailure:
         monkeypatch.setattr(render.subprocess, "run", lambda *a, **k: Clean())
         with pytest.raises(RuntimeError):
             render.page_size(tmp_path / "whatever.png")
+
+
+class TestTypographicApostrophes:
+    """A curly apostrophe must not make a contraction a word CMU never saw.
+
+    `normalize` strips anything but letters and an ASCII apostrophe, so
+    `he\u2019s` became `hes`. CMU knows `he's` and not `hes`, which cost the
+    stress gate the whole line and sent the syllable count to the
+    vowel-group estimate. Measured on one page, 48 of the 87 words CMU could
+    not pronounce were contractions that a straight apostrophe resolves,
+    and `scans` accepted 34.2% of pentameter draws against 57.5% after.
+    """
+
+    @pytest.mark.parametrize("curly,straight", [
+        ("he\u2019s", "he's"), ("don\u2019t", "don't"),
+        ("they\u2019re", "they're"), ("it\u2019s", "it's"),
+    ])
+    def test_a_curly_contraction_reads_as_its_ascii_twin(self, curly, straight):
+        from redactor.prosody import normalize, rhyme_part, stress, syllables
+
+        assert curly != straight, "the fixture must actually differ"
+        assert normalize(curly) == normalize(straight)
+        assert syllables(curly) == syllables(straight)
+        assert stress(curly) == stress(straight)
+        assert rhyme_part(curly) == rhyme_part(straight)
+
+    @pytest.mark.parametrize("quoted,bare", [
+        ("\u2018idea\u2019", "idea"), ("\u2018quiet\u2019", "quiet"),
+        ("\u2018beautiful\u2019", "beautiful"), ("boats\u2019", "boats"),
+    ])
+    def test_a_quoted_word_keeps_its_cmu_entry(self, quoted, bare):
+        """Folding every quote mark ran the contraction fix backwards.
+
+        An opening quote became a leading apostrophe, so a quoted word left
+        CMU exactly as the curly contraction had: `idea` counted 2 syllables
+        against 3 and `stress()` returned None, which makes the word a free
+        wildcard at any metrical position while the table still counts the
+        poem. Neither an opening quote nor an acute accent is ever a
+        word-internal apostrophe, so folding between letters loses nothing.
+        """
+        from redactor.prosody import normalize, rhyme_part, stress, syllables
+
+        assert quoted != bare, "the fixture must actually carry a quote mark"
+        assert normalize(quoted) == bare
+        assert syllables(quoted) == syllables(bare)
+        assert stress(quoted) == stress(bare)
+        assert rhyme_part(quoted) == rhyme_part(bare)
+        assert stress(quoted) is not None, "CMU lost the word"
+
+    @pytest.mark.parametrize("quoted,bare", [
+        ("'idea'", "idea"), ("'quiet'", "quiet"), ("boats'", "boats"),
+        ("cannon'", "cannon"),
+    ])
+    def test_an_ascii_quoted_word_keeps_its_cmu_entry(self, quoted, bare):
+        """Narrowing the fold fixed the curly half and left this one.
+
+        `normalize` keeps an ASCII apostrophe wherever it sits, which is the
+        mark it exists to keep, so `'idea'` in plain quotes is a word CMU has
+        never held: 2 syllables against 3 and no stress at all, which makes
+        it a wildcard at every metrical position while the table still counts
+        the poem. The test above cannot see this, since a curly quote never
+        survives `normalize` to begin with.
+        """
+        from redactor.prosody import normalize, rhyme_part, stress, syllables
+
+        assert normalize(quoted) != bare, \
+            "the fixture lost its mark, so this tests the fold again"
+        assert syllables(quoted) == syllables(bare)
+        assert stress(quoted) == stress(bare)
+        assert rhyme_part(quoted) == rhyme_part(bare)
+        assert stress(quoted) is not None, "CMU lost the word"
+
+    def test_an_entry_cmu_spells_with_an_apostrophe_keeps_it(self):
+        """Why the strip is a fallback and not part of `normalize`.
+
+        CMU holds `walkin'` and not `walkin`, so stripping before the lookup
+        would trade one class of word for another: the dialect spelling is in
+        the dictionary precisely because of the mark.
+        """
+        from redactor.prosody import stress, syllables
+
+        assert syllables("walkin'") == 2
+        assert stress("walkin'") == "10"
+
+    def test_the_count_is_the_one_cmu_gives_not_the_estimate(self):
+        """`they're` is the case where the fallback disagreed.
+
+        The other contractions estimate the same number CMU gives, so they
+        would pass on a build that still fell through to the estimate.
+        """
+        from redactor.prosody import stress, syllables
+
+        assert syllables("they\u2019re") == 1
+        assert stress("they\u2019re") is not None

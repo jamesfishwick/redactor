@@ -270,7 +270,12 @@ class TestRealScansion:
                 raise RuntimeError("espeak not installed")
 
         monkeypatch.setattr(prosody, "_parser", Boom)
-        assert prosody.violations(["zxqv"]) is None
+        # Not None, which is reserved for an absent parser and tells the
+        # caller to fall back to the cheap stress check. A line that raised
+        # has to cost its candidate instead, which is what this test's name
+        # claims and what the assertion used to contradict.
+        assert prosody.violations(["zxqv"]) == prosody.INF_VIOLATIONS
+        assert prosody.violations(["zxqv"]) > 1
 
 
 class TestScoringLeavesTimeToDraw:
