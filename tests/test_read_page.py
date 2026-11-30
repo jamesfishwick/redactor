@@ -192,11 +192,16 @@ class TestSectionIsDrawn:
     """A long page offers many sections, and the maximum is not a choice."""
 
     def _page(self):
-        # Three sections: one huge, two ordinary, plus one below the floor.
+        # Over SECTION_CAP in total, because that is the only size that
+        # draws now: under it the enumerator reads the whole pool and there
+        # is nothing to sample. Three sections above the floor, one huge,
+        # plus one below it.
+        from redactor import dom
         pool = []
-        for sec, n in ((0, 4000), (1, 300), (2, 300), (3, 10)):
+        for sec, n in ((0, dom.SECTION_CAP), (1, 300), (2, 300), (3, 10)):
             pool += [{"t": f"w{sec}", "chrome": False, "sec": sec}
                      for _ in range(n)]
+        assert len(pool) >= dom.SECTION_CAP, "the fixture would not draw"
         return pool
 
     def test_the_longest_does_not_win_every_time(self):
@@ -1477,17 +1482,21 @@ class TestWhatTheNarrowWindowCosts:
 class TestTheRescueLogCountsBothThings:
     def test_it_separates_what_matched_from_what_was_kept(
             self, monkeypatch, tmp_path):
-        # A long page draws one section, so the two numbers differ and the
-        # line cannot report one of them twice. With both the same, calling
-        # the matched pool the kept words was free to reinstate.
+        # A page over SECTION_CAP draws one section, so the two numbers
+        # differ and the line cannot report one of them twice. With both the
+        # same, calling the matched pool the kept words was free to
+        # reinstate, and under the cap the whole pool is read.
         #
         # Letters only, because `normalize_ok` refuses a token carrying a
         # digit and the read applies it. A synthetic `w0`-style fixture
         # empties the pool and the read comes back None.
-        raw = [{"t": f"w{chr(97 + i // 26)}{chr(97 + i % 26)}",
+        from redactor import dom
+        n = dom.SECTION_CAP + 400
+        raw = [{"t": f"w{chr(97 + i // 676 % 26)}"
+                     f"{chr(97 + i // 26 % 26)}{chr(97 + i % 26)}",
                 "x": 10, "y": i * 20, "w": 40, "h": 12,
-                "chrome": True, "tag": "P", "sec": i // 200}
-               for i in range(400)]
+                "chrome": True, "tag": "P", "sec": i // (n // 3)}
+               for i in range(n)]
         probe = TestReadReportsItsVerdict()
         got, _, said = probe._read(monkeypatch, tmp_path, raw)
         assert got is not None
@@ -1801,7 +1810,10 @@ class TestTheWallVerdictDoesNotDependOnTheDraw:
     reader after it then published the whole page, appeal included.
     """
 
-    def _page(self, per_section=160):
+    def _page(self, per_section=3200):
+        # Five sections over SECTION_CAP between them, which is the size that
+        # draws: under the cap the whole pool is read and the draw this test
+        # is about does not happen.
         body = "the court weighed the argument at length and then moved on"
         parts = [body] * 4 + ["subscribe to continue reading " + body]
         raw = []
@@ -2457,3 +2469,66 @@ class TestTheCaptureHoldsEveryWordItKeeps:
         got, _, said = probe._read(monkeypatch, tmp_path, raw)
         assert got is None
         assert any("outside the capture" in m for m in said), said
+
+
+class TestTheSectionCapMatchesTheEnumerator:
+    """`SECTION_CAP` is the enumerator's own ceiling, copied.
+
+    The reader does not otherwise know the enumerator exists, so the figure
+    lives in `dom` rather than being imported across that line. Copied
+    figures drift, and this one decides whether a page is read whole, so a
+    change to either without the other fails here.
+    """
+
+    def test_the_two_caps_are_the_same_number(self):
+        from redactor import dom
+        from redactor.candidates import Space
+
+        assert dom.SECTION_CAP == Space.MAX_WORDS
+
+
+class TestAPageTheEnumeratorCanReadIsReadWhole:
+    """Drawing a section below the cap threw away a choice for nothing.
+
+    The candidate space is roughly exponential in the words available, so a
+    956-word page cut to 186 lost most of the poems it could make. Below the
+    cap the enumerator reads the whole pool anyway, so there is no maximum
+    being implied and nothing to sample.
+    """
+
+    def test_a_page_under_the_cap_keeps_every_section(self):
+        from redactor import dom
+
+        pool = [{"t": "word", "chrome": False, "sec": i // 160}
+                for i in range(960)]
+        assert len(pool) < dom.SECTION_CAP, "the fixture must fit the cap"
+        assert len(dom._a_section(pool)) == 960
+        assert len({w["sec"] for w in dom._a_section(pool)}) == 6
+
+    def test_a_page_over_the_cap_still_draws_one(self):
+        """The case the draw was written for. Above the cap the words past it
+        are rendered and then truncated, so drawing a section beats cutting
+        at whatever word the truncation lands on."""
+        import random
+
+        from redactor import dom
+
+        pool = []
+        for sec in range(6):
+            pool += [{"t": "word", "chrome": False, "sec": sec}
+                     for _ in range(dom.SECTION_CAP // 2)]
+        assert len(pool) >= dom.SECTION_CAP
+        drawn = dom._a_section(pool, random.Random(1))
+        assert len(drawn) < len(pool), "the page was not drawn from"
+        assert len({w["sec"] for w in drawn}) == 1, "the draw took two sections"
+
+    def test_the_boundary_falls_on_the_cap(self):
+        """Nothing else pins which side of the comparison the cap sits on."""
+        from redactor import dom
+
+        under = [{"t": "w", "chrome": False, "sec": i % 6}
+                 for i in range(dom.SECTION_CAP - 1)]
+        at = [{"t": "w", "chrome": False, "sec": i % 6}
+              for i in range(dom.SECTION_CAP)]
+        assert len(dom._a_section(under)) == len(under), "read whole below"
+        assert len(dom._a_section(at, __import__("random").Random(1))) < len(at)

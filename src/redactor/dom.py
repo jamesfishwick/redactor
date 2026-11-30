@@ -512,13 +512,6 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                         if kept else "the page gave no usable words")
                 browser.close()
                 return None
-            # Logged after the refusal, not before it. Announcing words as
-            # kept and then discarding them two lines later described a read
-            # that did not happen.
-            if rescued and log:
-                log(f"every one of {len(raw)} words matched the furniture "
-                    f"filter, so the {len(kept)} kept here are unverified; "
-                    f"this may be a consent wall rather than the page")
             if log and not section and len(kept) < len(raw):
                 # Which part of a long page was drawn, so a reader can ask
                 # for a different one by name instead of guessing why the
@@ -547,6 +540,16 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
     if log and len(inside) < len(countable):
         log(f"{len(countable) - len(inside)} words of {len(countable)} fall "
             f"outside the capture and are dropped")
+
+    # Logged after every filter, not before them. Announcing words as kept
+    # and then discarding them described a read that did not happen, which
+    # was true of the refusal below it once and of the digit gate and the
+    # capture clamp after that. The count a caller is told is unverified has
+    # to be the count it is holding.
+    if rescued and log:
+        log(f"every one of {len(raw)} words matched the furniture filter, "
+            f"so the {len(inside)} kept here are unverified; this may be a "
+            f"consent wall rather than the page")
 
     words, sections = [], []
     for w, line in zip(inside, _line_ids(inside), strict=True):
@@ -677,11 +680,16 @@ def _named_raw(pool, start: str):
 
 # Where the enumerator stops reading. A section longer than this is rendered
 # and then truncated, so the words past it cost time and buy nothing.
+#
+# Kept here rather than imported, because the reader does not otherwise know
+# the enumerator exists and this is the only figure it would borrow.
+# `TestTheSectionCapMatchesTheEnumerator` fails if the two drift apart.
 SECTION_CAP = 15000
 
 
 def _a_section(pool, rng=None, floor: int = 150):
-    """One section of a long page, drawn rather than maximised.
+    """One section of a page too long to enumerate, drawn rather than
+    maximised.
 
     Taking the longest looks like a measurement and is a choice. Chapter 1 of
     Title 17 holds 48 sections, 22 of them long enough to erase, and the
@@ -697,10 +705,20 @@ def _a_section(pool, rng=None, floor: int = 150):
     This is the third place in this codebase where a cheap maximum stood in
     for a sample: `all()` returned the front of an enumeration, and a rhymed
     form took the first class that worked.
+
+    Only above the cap, which is the part that took a second pass. Drawing on
+    any page over 300 words threw away a choice nothing had to spend: the
+    candidate space is roughly exponential in the words available, so one
+    956-word Wikipedia page came back as 186 words and most of the poems it
+    could make never existed. Under SECTION_CAP the enumerator reads the
+    whole pool anyway, so there is nothing to sample and no maximum being
+    implied. At or above it the words past the cap are rendered and then
+    truncated, which is where drawing a section beats cutting at whatever
+    word the truncation lands on.
     """
     import random
 
-    if len(pool) < floor * 2:
+    if len(pool) < SECTION_CAP:
         return pool
     runs: dict[int, list] = {}
     for w in pool:
