@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import random
+from pathlib import Path
 
 import pytest
 
@@ -1208,6 +1209,127 @@ EARNEST_TEXT = ("The court weighed the legitimate interest of the publisher "
                 "against the reader's expectation of privacy and found for "
                 "neither side without further argument")
 EARNEST = EARNEST_TEXT.split()
+
+
+class TestTheCaptureLosesWhatTheFilterDropped:
+    """Furniture dropped from the words and kept in the screenshot reads
+    through the finished erasure. Nothing has a box over a cookie bar, so
+    nothing draws a stroke there.
+
+    Measured on one Vice article, in the band where its banner sat: the
+    darkest pixel went from 0 to 248, which is paper, and 18 of 30 sampled
+    rows carried ink before against none after.
+    """
+
+    def test_the_two_scripts_share_one_selector_list(self):
+        """Two copies of the list are two lists, and the filter and the
+        capture have to be told the same thing."""
+        joined = ",".join(dom.FURNITURE)
+        assert joined in dom.EXTRACT
+        assert joined in dom.HIDE
+        assert "__CHROME__" not in dom.EXTRACT + dom.HIDE
+
+    def test_hiding_leaves_the_layout_alone(self):
+        """`display:none` takes an element out of the flow and moves every
+        word below it, and the boxes were measured before this runs."""
+        assert "setProperty('visibility', 'hidden'" in dom.HIDE
+        # The property, not the word: the comment above it says `display`
+        # for the reason it is avoided, and an earlier version of this
+        # test failed on its own explanation.
+        assert "setProperty('display'" not in dom.HIDE
+        assert ".style.display" not in dom.HIDE
+
+    def test_the_article_itself_is_never_hidden(self):
+        """`visibility` inherits, so hiding an ancestor takes the article
+        with it."""
+        assert "el.contains(marked)" in dom.HIDE
+        assert "marked.contains(el)" in dom.HIDE
+
+    def _watched(self, monkeypatch, tmp_path, raw, body_only=True):
+        import sys
+        import types
+
+        seen = []
+
+        class Page:
+            def goto(self, url, **kw):
+                pass
+
+            def set_content(self, html, **kw):
+                pass
+
+            def wait_for_timeout(self, ms):
+                pass
+
+            def add_script_tag(self, **kw):
+                pass
+
+            def evaluate(self, script):
+                if script is dom.EXTRACT:
+                    seen.append("extract")
+                    return raw
+                if script is dom.HIDE:
+                    seen.append("hide")
+                    return 7
+                return None
+
+            def title(self):
+                return "A page"
+
+            def screenshot(self, path=None, **kw):
+                seen.append("shot")
+                Path(path).write_bytes(b"x")
+
+        class B:
+            def new_page(self, **kw):
+                return Page()
+
+            def close(self):
+                pass
+
+        class C:
+            def launch(self, **kw):
+                return B()
+
+        class PW:
+            chromium = C()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        api = types.ModuleType("playwright.sync_api")
+        api.sync_playwright = PW
+        pkg = types.ModuleType("playwright")
+        pkg.sync_api = api
+        monkeypatch.setitem(sys.modules, "playwright", pkg)
+        monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+        said = []
+        dom.read("https://e.com/p", tmp_path / "p.png", log=said.append,
+                 body_only=body_only)
+        return seen, said
+
+    def test_the_furniture_goes_before_the_shutter(self, monkeypatch,
+                                                   tmp_path):
+        """After `EXTRACT`, so the boxes are measured against the page as
+        it was laid out, and before the screenshot, which is the point."""
+        raw = raw_words(["word"] * 60)
+        seen, _ = self._watched(monkeypatch, tmp_path, raw)
+        assert seen == ["extract", "hide", "shot"]
+
+    def test_how_much_went_is_logged(self, monkeypatch, tmp_path):
+        raw = raw_words(["word"] * 60)
+        _, said = self._watched(monkeypatch, tmp_path, raw)
+        assert any("hid 7 elements" in line for line in said)
+
+    def test_an_unfiltered_read_hides_nothing(self, monkeypatch, tmp_path):
+        """`body_only=False` keeps the furniture in the words, so covering
+        it is the renderer's job and the capture has to hold it."""
+        raw = raw_words(["word"] * 60)
+        seen, _ = self._watched(monkeypatch, tmp_path, raw, body_only=False)
+        assert "hide" not in seen
 
 
 class TestTheConsentGuardWatchesWhatGetsPublished:
