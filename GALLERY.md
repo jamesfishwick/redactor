@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-11-30-153226
+
+```
+campaign to Congress with the message, "We
+do not want socialized when men were free."
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-11-30-153226/erasure.png)
+
+couplet, from <https://en.wikipedia.org/wiki/Ronald_Reagan_Speaks_Out_Against_Socialized_Medicine>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-11-30-153226)
+
+---
+
 ## 2026-11-30-152349
 
 ```
