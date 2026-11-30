@@ -1703,3 +1703,49 @@ class TestTheWallVerdictDoesNotDependOnTheDraw:
 
     def test_a_page_that_opens_on_the_appeal_is_still_a_wall(self):
         assert dom.is_wall(APPEAL + ["word"] * 200)
+
+
+class TestRankerScores:
+    """A score per poem, not an index. One is comparable across pages."""
+
+    def _pool(self):
+        from redactor.candidates import Candidate
+        from redactor.source import Word
+        return ([Candidate(((0,),), 1), Candidate(((1,),), 1),
+                 Candidate(((2,),), 1)],
+                [Word("a"), Word("whale"), Word("harpoon")])
+
+    def test_the_best_scored_poem_wins(self):
+        from redactor import rank
+        pool, _ = self._pool()
+        got = rank._pick("1: 2 flat\n2: 5 turns the page\n3: 3 fine", pool)
+        assert got[0] is pool[1]
+        assert got[1] == "turns the page"
+
+    def test_emphasis_round_the_numbers_survives(self):
+        """Models bold them often enough to matter, and a stray asterisk
+        would otherwise lose the line or land in the sentence."""
+        from redactor import rank
+        pool, _ = self._pool()
+        assert rank._pick("**1**: **4** emphasis survives", pool)[1] == \
+            "emphasis survives"
+
+    def test_an_older_reply_still_names_a_poem(self):
+        """One index and a sentence. Drift in the reply is not a reason to
+        publish nothing."""
+        from redactor import rank
+        pool, _ = self._pool()
+        said = []
+        got = rank._pick("2\nit does something", pool, said.append)
+        assert got[0] is pool[1]
+        assert "one index" in said[0]
+
+    def test_a_reply_naming_no_poem_ranks_nothing(self):
+        from redactor import rank
+        pool, _ = self._pool()
+        assert rank._pick("no idea", pool) is None
+
+    def test_a_score_for_a_poem_that_is_not_there_is_ignored(self):
+        from redactor import rank
+        pool, _ = self._pool()
+        assert rank._pick("9: 5 a poem nobody offered", pool) is None

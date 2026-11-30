@@ -2899,6 +2899,120 @@ class TestDescribe:
         assert "on that rhyme" not in said
 
 
+class TestRankerContract:
+    """The prompt, the budget and the tie-break."""
+
+    def test_the_prompt_demonstrates_a_line_the_parser_accepts(self):
+        """The example shipped in a shape `_SCORED` returns None for, so every
+        reply that followed it fell through to the legacy digit scrape and
+        published pool[10]."""
+        import re
+
+        from redactor import rank
+
+        examples = [ln.strip() for ln in rank.PROMPT.splitlines()
+                    if re.match(r"^\s*\d+\s*[:.)]", ln)]
+        assert examples, "the prompt no longer shows an example line"
+        for line in examples:
+            assert rank._SCORED.match(line), (
+                f"the prompt demonstrates {line!r}, which its own parser rejects")
+
+    def test_the_token_budget_follows_the_shortlist(self):
+        """One scored line per poem, so a flat 300 fitted about fifteen of
+        sixty and the rest could never win."""
+        from redactor import rank
+
+        assert rank._budget(60) >= 60 * 12
+        assert rank._budget(120) > rank._budget(60)
+        assert rank._budget(1) == 300
+
+    def test_a_tie_goes_to_the_better_weighted_poem(self):
+        """`_draw` hands the pool best-weight-first, so a plain tuple maximum
+        broke ties on the index and returned the worst of those that tied."""
+        from redactor import rank
+
+        pool = [f"poem{i}" for i in range(10)]
+        got, _ = rank._pick("1: 5 the first and best\n"
+                            "2: 3 middling\n"
+                            "8: 5 the eighth", pool)
+        assert got == "poem0", "the tie went to the later, worse-weighted poem"
+
+    def test_a_reply_that_scores_almost_nothing_is_not_a_verdict(self):
+        """One parsed line out of sixty used to be accepted as the judgement on
+        all sixty."""
+        from redactor import rank
+
+        pool = [f"poem{i}" for i in range(60)]
+        said = []
+        got = rank._pick("Here are my scores for the best poems.\n\n"
+                         "14: 2 flat and prosaic", pool, log=said.append)
+        # None, so the caller falls back to its own arbitrary pick. Returning
+        # here used to fall through to the digit scrape, which read the same
+        # reply and published a poem the model never named.
+        assert got is None, got
+        assert any("no judgement" in m for m in said), said
+        assert not any("one index" in m for m in said), said
+
+    def test_a_note_keeps_its_separator_off(self):
+        """The fixture made `.strip()` a no-op, because the regex already ate
+        every separator it was given."""
+        from redactor import rank
+
+        pool = ["a", "b"]
+        got, note = rank._pick("1: 4 - plain and good   \n2: 1 dull", pool)
+        assert got == "a"
+        assert note == "plain and good"
+
+
+class TestScoreGateDoesNotLeak:
+    """A reply too thin to trust must not reach the digit scrape either."""
+
+    def test_a_thin_reply_returns_nothing_instead_of_a_scraped_index(self):
+        """The quarter-mark gate used to log that it was ignoring the scores
+        and then fall through to the legacy reader, which concatenates the
+        digits of the first line. `1: 5 the clearest of them` became index 15
+        and published poem15 with the rest of the reply as its caption."""
+        from redactor import rank
+
+        pool = [f"poem{i}" for i in range(1, 61)]
+        said = []
+        got = rank._pick("1: 5 the clearest of them\n"
+                         "2: 4 nearly as good\n"
+                         "3: 3 flat", pool, log=said.append)
+        assert got is None, f"published {got[0]} from a reply naming poems 1 to 3"
+        assert not any("one index" in m for m in said), said
+
+    def test_a_legacy_one_index_reply_still_works(self):
+        """The scrape is for a reply with no scored lines at all, which is the
+        older shape and still has to be understood."""
+        from redactor import rank
+
+        pool = [f"poem{i}" for i in range(1, 61)]
+        got, note = rank._pick("7\nthe quietest of them", pool)
+        assert got == "poem7"
+        assert note == "the quietest of them"
+
+
+class TestTheCaptionIsClean:
+    """A score's fractional part must not reach the published caption."""
+
+    def test_a_decimal_score_keeps_its_digits_out_of_the_note(self):
+        from redactor import rank
+
+        pool = ["a", "b"]
+        got, note = rank._pick("1: 4.5 lovely\n2: 2 dull", pool)
+        assert got == "a"
+        assert note == "lovely", f"the caption carried {note!r}"
+
+    def test_an_out_of_five_score_keeps_its_denominator_out(self):
+        from redactor import rank
+
+        pool = ["a", "b"]
+        got, note = rank._pick("1: 5/5 excellent\n2: 1 thin", pool)
+        assert got == "a"
+        assert note == "excellent", f"the caption carried {note!r}"
+
+
 class TestDocstringFiguresReproduce:
     """Every pair count `_mean_weight`'s docstring quotes, computed here.
 

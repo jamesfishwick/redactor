@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import urllib.error
 import urllib.request
 
@@ -38,8 +39,12 @@ Page: {url}
 
 {listing}
 
-Reply with the number of the best poem, then a newline, then one sentence on what \
-it does. Nothing else."""
+Score every poem out of 5. One line for each: its number, a colon, the score, \
+then one sentence. Like this, for a poem numbered 7 scoring 4 out of 5:
+
+7: 4 what it does, in one sentence
+
+Nothing else."""
 
 
 def arbitrary(candidates, seed: int | None = None):
@@ -101,6 +106,88 @@ def _why(err) -> str:
     return reason if isinstance(reason, str) and reason else str(payload)[:300]
 
 
+_SCORED = re.compile(r"^\s*(\d+)\s*[:.)]\s*([0-5])(?:\.\d+)?(?:\s*/\s*5)?[\s:.\-/]*(.*)$")
+"""Poem number, score, sentence.
+
+The fractional part and a trailing `/5` are swallowed rather than left to
+the sentence. `1: 4.5 lovely` published the caption `5 lovely` and
+`1: 5/5 excellent` published `5 excellent`, because the pattern stopped at
+the first digit and the separator class did not eat what followed. The
+score itself stays the integer part, since the prompt asks out of 5.
+"""
+
+TOKENS_A_LINE = 20
+"""Output budget for one scored line, which is a number and a short sentence.
+
+The prompt asks for a line per poem now, so the budget has to follow the
+shortlist. A flat 300 was right for the single index this replaced and fits
+about fifteen scored lines, so a shortlist of sixty was cut off around a
+quarter of the way through and the poems past the cut could never win. Nothing
+said so, because a truncated reply parses as a complete one.
+"""
+
+
+def _budget(n: int) -> int:
+    return max(300, n * TOKENS_A_LINE)
+
+
+def _pick(text: str, pool, log=None):
+    """The best-scored poem and what the model said about it.
+
+    Scores rather than a winner, because a number per poem is comparable
+    across pages and across runs while "poem 14" is comparable with nothing.
+    That is also what would let the per-word weights be fitted to this
+    judgement later rather than guessed at.
+
+    A model that answers in the older shape, one index and a sentence, is
+    still understood. Drift in the reply is not a reason to publish nothing.
+    """
+    scored = []
+    for raw in text.splitlines():
+        # Models emphasise the numbers often enough to matter, and a stray
+        # asterisk would otherwise land in the sentence or lose the line.
+        m = _SCORED.match(raw.replace("*", "").replace("`", ""))
+        if not m:
+            continue
+        n, score, note = int(m.group(1)) - 1, int(m.group(2)), m.group(3)
+        if 0 <= n < len(pool):
+            scored.append((score, n, note.strip()))
+    if len(scored) >= max(1, len(pool) // 4):
+        if log:
+            best = max(s for s, _, _ in scored)
+            log(f"scored {len(scored)} of {len(pool)}, best {best} of 5")
+        # Ties on the score break toward the earlier poem, which `_draw` sorted
+        # to be the better weighted one. Taking the plain tuple maximum broke
+        # them on the index instead, so a tie at the top returned the
+        # worst-weighted of the poems that tied, and on an integer scale across
+        # sixty poems a tie at the top is the normal case.
+        score, n, note = max(scored, key=lambda t: (t[0], -t[1]))
+        return pool[n], note
+    if scored:
+        # Too few to trust, and the digit scrape below must not see it either.
+        # Falling through sent a reply of three good scores to a reader that
+        # concatenates the digits of its first line, so `1: 5 the clearest of
+        # them` became index 15 and published a poem the model never named,
+        # under two log lines that contradicted each other. Returning None
+        # hands the caller back to its own arbitrary pick, which is honest
+        # about being arbitrary.
+        if log:
+            log(f"only {len(scored)} of {len(pool)} poems scored, "
+                f"so the reply is no judgement")
+        return None
+
+    head, _, note = text.partition("\n")
+    digits = "".join(ch for ch in head if ch.isdigit())
+    if not digits:
+        return None
+    idx = int(digits) - 1
+    if not 0 <= idx < len(pool):
+        return None
+    if log:
+        log("the model answered with one index rather than scores")
+    return pool[idx], note.strip()
+
+
 def by_gateway(candidates, words, url: str, connection: str | None = None,
                model: str | None = None, shortlist: int = 60,
                timeout: int = 120, log=None):
@@ -116,7 +203,7 @@ def by_gateway(candidates, words, url: str, connection: str | None = None,
     listing = "\n\n".join(f"{n + 1}.\n{c.render(words)}" for n, c in enumerate(pool))
     body = json.dumps({
         "model": model,
-        "max_tokens": 300,
+        "max_tokens": _budget(len(pool)),
         "messages": [{"role": "user",
                       "content": PROMPT.format(url=url, listing=listing)}],
     }).encode()
@@ -142,14 +229,14 @@ def by_gateway(candidates, words, url: str, connection: str | None = None,
     except (KeyError, IndexError, TypeError):
         return None
 
-    head, _, note = text.partition("\n")
-    digits = "".join(ch for ch in head if ch.isdigit())
-    if not digits:
-        return None
-    idx = int(digits) - 1
-    if not 0 <= idx < len(pool):
-        return None
-    return pool[idx], note.strip()
+    # A reply cut off at the token limit still parses, and the poems past the
+    # cut are simply absent from the scoring. Say so rather than ranking a
+    # fraction of the shortlist as though it were all of it.
+    if (reply.get("choices") or [{}])[0].get("finish_reason") == "length" and log:
+        log(f"the reply hit the {_budget(len(pool))} token limit, "
+            f"so the last poems went unscored")
+
+    return _pick(text, pool, log)
 
 
 def by_claude_code(candidates, words, url: str, shortlist: int = 60,
@@ -183,14 +270,7 @@ def by_claude_code(candidates, words, url: str, shortlist: int = 60,
         if log:
             log("the claude binary is present but not logged in")
         return None
-    head, _, note = text.partition("\n")
-    digits = "".join(ch for ch in head if ch.isdigit())
-    if not digits:
-        return None
-    idx = int(digits) - 1
-    if not 0 <= idx < len(pool):
-        return None
-    return pool[idx], note.strip()
+    return _pick(text, pool, log)
 
 
 def by_model(candidates, words, url: str, *, log=None, **kw):
