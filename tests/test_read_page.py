@@ -2666,3 +2666,137 @@ class TestAPageTheEnumeratorCanReadIsReadWhole:
               for i in range(dom.SECTION_CAP)]
         assert len(dom._a_section(under)) == len(under), "read whole below"
         assert len(dom._a_section(at, __import__("random").Random(1))) < len(at)
+
+
+class TestTheWallReachesTheAsker:
+    """`Verdict.walled` recorded a paywall and nothing downstream could read it.
+
+    A wall, a challenge, a short page and a page no form fits all came back
+    from `read_page` as a bare None, and `why_not` took a url and nothing
+    else. So an asker whose request died on a paywall was told their page
+    was thin, and the one useful thing to tell them, that an archive mirror
+    often holds the article, could not be said.
+    """
+
+    def _page(self, texts, **kw):
+        return raw_words(texts, **kw)
+
+    def _read(self, monkeypatch, tmp_path, raw, verdict):
+        probe = TestReadReportsItsVerdict()
+        import sys
+        import types
+
+        pw = probe._fake_playwright(raw, "A page", [])
+        api = types.ModuleType("playwright.sync_api")
+        api.sync_playwright = pw
+        pkg = types.ModuleType("playwright")
+        pkg.sync_api = api
+        monkeypatch.setitem(sys.modules, "playwright", pkg)
+        monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+        # Steel is the fallback and it is not the subject here. Left
+        # unreachable, so a wall the DOM met is the wall that reaches the
+        # caller rather than a network call deciding the test.
+        monkeypatch.setattr(dom, "via_steel", lambda *a, **k: None)
+        said = []
+        got = dom.read_page("https://e.com/p", tmp_path / "p.png",
+                            least=5, log=said.append, verdict=verdict)
+        return got, said
+
+    def test_a_wall_reaches_the_caller(self, monkeypatch, tmp_path):
+        judged = dom.Verdict()
+        wall = WALL_SAMPLES["subscribe to continue reading"].split()
+        got, _ = self._read(monkeypatch, tmp_path, self._page(wall), judged)
+        assert got is None
+        assert judged.walled, "the wall stopped at read_page"
+        assert not judged.thin, "a wall is not a short page"
+
+    def test_a_challenge_reaches_the_caller(self, monkeypatch, tmp_path):
+        judged = dom.Verdict()
+        got, _ = self._read(monkeypatch, tmp_path,
+                            self._page(INTERSTITIAL), judged)
+        assert got is None
+        assert judged.refused
+        assert not judged.thin, "a challenge is not a short page"
+
+    def test_a_short_page_is_called_short(self, monkeypatch, tmp_path):
+        """The cause with no remedy, and the one the other three used to
+        borrow. `least` is above the fixture, so the page reads and is thin."""
+        judged = dom.Verdict()
+        probe = TestReadReportsItsVerdict()
+        import sys
+        import types
+
+        pw = probe._fake_playwright(raw_words(BODY), "A page", [])
+        api = types.ModuleType("playwright.sync_api")
+        api.sync_playwright = pw
+        pkg = types.ModuleType("playwright")
+        pkg.sync_api = api
+        monkeypatch.setitem(sys.modules, "playwright", pkg)
+        monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+        monkeypatch.setattr(dom, "via_steel", lambda *a, **k: None)
+        got = dom.read_page("https://e.com/p", tmp_path / "p.png",
+                            least=500, verdict=judged)
+        assert got is None
+        assert judged.thin
+        assert not judged.walled and not judged.refused
+
+    def test_a_read_that_answered_carries_no_cause(self, monkeypatch,
+                                                   tmp_path):
+        """Steel can answer a page the DOM found walled, and the asker has
+        their poem either way. A stale flag would decline a request that
+        succeeded."""
+        judged = dom.Verdict()
+        got, _ = self._read(monkeypatch, tmp_path, self._page(BODY), judged)
+        assert got is not None
+        assert not any((judged.walled, judged.refused, judged.thin))
+
+    def test_why_not_names_each_cause(self):
+        from redactor import agent
+
+        url = "https://e.com/p"
+        walled = dom.Verdict(walled=True)
+        refused = dom.Verdict(refused=True)
+        thin = dom.Verdict(thin=True)
+        formless = dom.Verdict()
+        assert "archive mirror" in agent.why_not(url, walled)
+        assert "bot challenge" in agent.why_not(url, refused)
+        assert "too little readable text" in agent.why_not(url, thin)
+        assert "fits any form" in agent.why_not(url, formless)
+        # Four distinct messages, or naming the cause bought nothing.
+        assert len({agent.why_not(url, v)
+                    for v in (walled, refused, thin, formless)}) == 4
+
+    def test_why_not_without_a_verdict_says_what_it_always_said(self):
+        """The signature stays usable from a caller that has no verdict."""
+        from redactor import agent
+
+        got = agent.why_not("https://e.com/p")
+        assert "too little readable text" in got
+        assert "fits any form" in got
+
+    def test_the_decline_an_asker_gets_names_the_wall(self, monkeypatch,
+                                                      tmp_path):
+        """The end of the chain, which is the issue. Nothing else here runs
+        `run.main`, so the wiring between the readers and the asker had no
+        cover at all."""
+        from redactor import agent, run
+
+        sent = {}
+        monkeypatch.setattr(run.rank, "discover", lambda *a, **k: "conn")
+        monkeypatch.setattr(run.agent, "next_job", lambda *a, **k: (
+            "request", [type("J", (), {"url": "https://e.com/p", "number": 9,
+                                       "section": "", "asker": "someone"})()]))
+        monkeypatch.setattr(run.agent, "gallery", lambda *a, **k: [])
+        monkeypatch.setattr(run.agent, "forms_in", lambda g: [])
+        monkeypatch.setattr(run.agent, "decline",
+                            lambda c, r, n, why: sent.update(number=n, why=why))
+
+        def walled(url, **kw):
+            kw["verdict"].walled = True
+
+        monkeypatch.setattr(agent, "erase_page", walled)
+        run.main(["-o", str(tmp_path)])
+        assert sent["number"] == 9
+        assert "archive mirror" in sent["why"], sent["why"]
+        assert "too little readable text" not in sent["why"], \
+            "the asker was told their page was thin"

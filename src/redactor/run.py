@@ -18,7 +18,7 @@ import random
 import sys
 from pathlib import Path
 
-from . import agent, ladder, publish, rank, render
+from . import agent, dom, ladder, publish, rank, render
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,22 +77,35 @@ def main(argv=None) -> int:
     print(f"trying forms: {', '.join(rungs[:4])}...", file=sys.stderr)
 
     got = job = None
+    # Kept for the first candidate, which on a request is the only one. The
+    # asker is told about their own url, so a later candidate's wall is not
+    # an answer to it.
+    asked = None
     for candidate in jobs:
         print(f"{kind}: {candidate.url}", file=sys.stderr)
+        judged = dom.Verdict()
         got = agent.erase_page(candidate.url, out=args.out, runs=args.runs,
                                section=getattr(candidate, "section", ""),
                                rungs=rungs,
                                rng=None if args.seed is None
-                               else random.Random(args.seed))
+                               else random.Random(args.seed),
+                               verdict=judged)
+        if asked is None:
+            asked = judged
         if got is not None:
             job = candidate
             break
-        print("  no usable text; trying the next one", file=sys.stderr)
+        # Named rather than folded into one line. A wall, a challenge, a
+        # short page and a page no form fits all printed "no usable text",
+        # so an operator reading the log could not tell a site charging for
+        # the article from a site serving an interstitial.
+        print(f"  {agent.why_not(candidate.url, judged)}", file=sys.stderr)
+        print("  trying the next one", file=sys.stderr)
 
     if got is None:
         if kind == "request":
             agent.decline(conn, args.repo, jobs[0].number,
-                          agent.why_not(jobs[0].url))
+                          agent.why_not(jobs[0].url, asked))
             print("declined; issue left open", file=sys.stderr)
         else:
             print(f"nothing usable in {len(jobs)} candidates", file=sys.stderr)
