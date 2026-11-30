@@ -1221,23 +1221,41 @@ class TestTheCaptureLosesWhatTheFilterDropped:
     rows carried ink before against none after.
     """
 
-    def test_the_two_scripts_share_one_selector_list(self):
-        """Two copies of the list are two lists, and the filter and the
-        capture have to be told the same thing."""
-        joined = ",".join(dom.FURNITURE)
-        assert joined in dom.EXTRACT
-        assert joined in dom.HIDE
-        assert "__CHROME__" not in dom.EXTRACT + dom.HIDE
+    MARK = "data-redactor-furniture"
+
+    def test_one_script_decides_and_the_other_obeys(self):
+        """`EXTRACT` holds the whole rule, including `CONTROL` and
+        `socialRow`. A second selector list in `HIDE` agreed about CHROME
+        and knew nothing about those two, so a share row and a button label
+        kept their pixels and lost their strokes."""
+        assert f"setAttribute('{self.MARK}'" in dom.EXTRACT
+        assert self.MARK in dom.HIDE
+        assert ",".join(dom.FURNITURE) not in dom.HIDE, \
+            "HIDE must not carry its own copy of the list"
 
     def test_hiding_leaves_the_layout_alone(self):
         """`display:none` takes an element out of the flow and moves every
         word below it, and the boxes were measured before this runs."""
-        assert "setProperty('visibility', 'hidden'" in dom.HIDE
+        assert "visibility:hidden !important" in dom.HIDE
         # The property, not the word: the comment above it says `display`
         # for the reason it is avoided, and an earlier version of this
         # test failed on its own explanation.
-        assert "setProperty('display'" not in dom.HIDE
+        assert "display:none" not in dom.HIDE
         assert ".style.display" not in dom.HIDE
+
+    def test_a_descendant_cannot_paint_through_the_hide(self):
+        """`visibility` inherits, but inheritance only supplies a value
+        where the child declares none. A descendant carrying
+        `visibility: visible` wins, and `!important` on the ancestor
+        cannot reach it."""
+        assert f"[{self.MARK}] *" in dom.HIDE
+
+    def test_a_transition_cannot_outlast_the_shutter(self):
+        """A `transition` declaration outranks `!important`, so furniture
+        with `transition: all .4s` stays painted for the whole screenshot
+        while the count says it went."""
+        assert "transition:none !important" in dom.HIDE
+        assert "animation:none !important" in dom.HIDE
 
     def test_the_article_itself_is_never_hidden(self):
         """`visibility` inherits, so hiding an ancestor takes the article
@@ -1323,6 +1341,39 @@ class TestTheCaptureLosesWhatTheFilterDropped:
         raw = raw_words(["word"] * 60)
         _, said = self._watched(monkeypatch, tmp_path, raw)
         assert any("hid 7 elements" in line for line in said)
+
+    def test_a_rescued_page_keeps_every_pixel(self, monkeypatch, tmp_path):
+        """The rescue keeps every word when the filter matched all of them,
+        so hiding what the filter matched hides the poem itself.
+
+        Measured on a page whose whole body sits in one `<form>`: 53 words
+        kept, one element hidden, and an 1100x800 capture at minima 255,
+        which is blank paper with 53 strokes about to go onto it.
+        """
+        raw = raw_words(["word"] * 60, chrome=True)
+        seen, said = self._watched(monkeypatch, tmp_path, raw)
+        assert "hide" not in seen
+        assert any("every word matched" in line for line in said), \
+            "a skipped hide has to say so, or it reads as a hide of nothing"
+
+    def test_the_container_is_marked_and_not_the_words_own_parent(self):
+        """Marking the `<p>` inside a cookie bar hides its words and leaves
+        the bar's background standing. Measured: a hidden `P.blurb` under a
+        visible `DIV.cookie-bar` still painted a full-width grey band."""
+        assert ("parent.closest(CHROME) || parent.closest(CONTROL) || parent"
+                in dom.EXTRACT)
+
+    def test_an_ancestor_of_the_article_loses_its_mark(self):
+        """`EXTRACT` calls an ancestor furniture by `outside`, and hiding
+        one takes the article down with it, because `visibility` inherits
+        and the stylesheet reaches descendants on purpose."""
+        assert "if (el.contains(marked)) el.removeAttribute(" in dom.HIDE
+
+    def test_the_count_is_taken_after_the_marking(self):
+        """Counting before the second loop reports fewer than it hid, and
+        the log is the only thing that would surface a hide going wrong."""
+        tail = dom.HIDE[dom.HIDE.index("querySelectorAll('*')"):]
+        assert "querySelectorAll('[data-redactor-furniture]').length" in tail
 
     def test_an_unfiltered_read_hides_nothing(self, monkeypatch, tmp_path):
         """`body_only=False` keeps the furniture in the words, so covering
