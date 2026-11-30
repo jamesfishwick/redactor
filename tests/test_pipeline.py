@@ -588,6 +588,57 @@ class TestCoverageAndWindow:
         assert render.window(ws, keep=[2]) == []
 
 
+class TestTwoLinesStayTwoLines:
+    """`_bands` collapsed the page at ordinary DOM leading.
+
+    A word's height from `getBoundingClientRect` is its line box, so a
+    19px box on a 20px pitch leaves a 1px gap. Rows merged within a slack
+    of 2, which made every line on such a page one band. `window`,
+    `covered` and `_frame` all read `_bands`, so the window stopped being
+    a window and showed the whole document.
+    """
+
+    def _page(self, h, pitch, n=20, boxes=True):
+        return [Word(f"w{i}", left=40, top=20 + i * pitch, width=380,
+                     height=h, line=f"L{i}",
+                     line_top=(20 + i * pitch) if boxes else 0,
+                     line_height=h if boxes else 0)
+                for i in range(n)]
+
+    # 20 and 21 leave the 1px and 2px gaps the old slack of 2 swallowed.
+    # 22 and 24 cleared it before and must keep working.
+    @pytest.mark.parametrize("pitch", [20, 21, 22, 24])
+    def test_a_line_box_keeps_the_lines_apart(self, pitch):
+        ws = self._page(19, pitch)
+        assert len(render._bands(ws)) == 20, (
+            f"a {pitch - 19}px gap collapsed the page")
+
+    def test_the_window_stays_a_window_at_tight_leading(self):
+        ws = self._page(19, 20)
+        spans = render.window(ws, [7])
+        shown = sum(hi - lo + 1 for lo, hi in spans)
+        # Bounded both ways. `shown < 20` alone passes when the page has
+        # collapsed to a single band, because one band is also under 20.
+        assert 1 < shown < 20, (
+            f"the window showed {shown} of 20 bands, so either it is the "
+            f"whole document or the page collapsed into one")
+
+    def test_an_inline_span_at_another_size_is_one_line(self):
+        # Two fragments that overlap are one visual line. Merging on
+        # overlap keeps them together without tolerating a gap.
+        big = Word("big", left=40, top=20, width=40, height=24,
+                   line="L0", line_top=18, line_height=24)
+        small = Word("small", left=90, top=24, width=40, height=12,
+                     line="L0", line_top=24, line_height=12)
+        assert len(render._bands([big, small])) == 1
+
+    def test_without_a_line_box_the_old_clustering_still_runs(self):
+        # A producer with no browser to ask reports zero, and the tops are
+        # all there is to go on.
+        ws = self._page(12, 18, boxes=False)
+        assert len(render._bands(ws)) == 20
+
+
 class TestChallengePages:
     def test_spots_a_bot_wall(self):
         from redactor.dom import is_challenge
