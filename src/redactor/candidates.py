@@ -77,6 +77,10 @@ class Enumerator:
         self.syl = [syllables(x.text) for x in words]
         # Where a line of the page ends, so a run cannot silently cross it.
         self.line = [getattr(x, "line", "") for x in words]
+        if self.meter:
+            self.stress = [
+                st if (st := stress(x.text)) and len(st) == n else "?" * n
+                for x, n in zip(words, self.syl, strict=False)]
 
     def _joins(self, prev_i: int, i: int) -> bool:
         """Does keeping word i extend the run that ended at prev_i?"""
@@ -89,7 +93,31 @@ class Enumerator:
             return True
         return (p1, p2, self.pos[i]) in self.tri
 
+    def _fits(self, i, ln, u) -> bool:
+        """Does word i's stress match the pattern at this offset?
+
+        The same test `Space._fits` makes, so the two counts are of the same
+        set and comparing them means something. `count` ignored `meter`
+        outright for a while and answered 2,801 where `all` and `Space` both
+        said 499.
+        """
+        if not self.meter or ln >= len(self.meter):
+            return True
+        pat, st = self.meter[ln], self.stress[i]
+        if u + len(st) > len(pat):
+            return False
+        return all(a == "?" or a == b
+                   for a, b in zip(st, pat[u:u + len(st)], strict=False))
+
     def count(self) -> int:
+        """Poems of this form, by the pattern alone.
+
+        `all` applies `prosody.scans` on top, which wants evidence that a
+        line scans and refuses one holding a word CMU cannot pronounce. So
+        `len(self.all())` is the smaller number and the gap between them is
+        that gate, not a disagreement about the form. `Space.count` matches
+        this one.
+        """
         n, form, syl = len(self.w), self.form, self.syl
 
         @cache
@@ -103,7 +131,8 @@ class Enumerator:
             total = walk(i + 1, line, used, p1, p2, runs, -1)
             s = syl[i]
             nr = runs + (0 if (prev >= 0 and self._joins(prev, i)) else 1)
-            if used + s <= form[line] and nr <= self.max_runs and self._pos_ok(p1, p2, i):
+            if (used + s <= form[line] and nr <= self.max_runs
+                    and self._pos_ok(p1, p2, i) and self._fits(i, line, used)):
                 nxt = self.pos[i] if self.pos else None
                 total += walk(i + 1, line, used + s, p2, nxt, nr, i)
             return total
@@ -154,6 +183,17 @@ class Enumerator:
         )
 
 
+def _keep_factor(weights, i: int) -> float:
+    """What keeping word `i` multiplies its subproblem by.
+
+    `Space._build` folds this into each cell and `Space.sample` divides by the
+    cell to pick a branch, so the two have to agree on it. They were written
+    apart once and did not: the build multiplied and the descent did not, which
+    is invisible in both halves read alone.
+    """
+    return weights[i]
+
+
 class Space:
     """The whole candidate space of one page, counted bottom-up and sampled.
 
@@ -173,19 +213,78 @@ class Space:
     # Copyright Act is 72,731 words in one page, which is roughly 20 million
     # cells before a single sample is drawn, and each sample then walks every
     # word. A cap is a real limit on what a page can be, so it is set where
-    # choice stops mattering rather than where memory runs out: 15,000 words
+    # choice stops mattering and not where memory runs out: 15,000 words
     # already admit erasures in the hundreds of millions.
+    #
+    # Weighting did not change that, because only one table is ever resident.
+    # The integer one is released before the float one is built, so a
+    # 1,248-word haiku space of 239,808 cells peaks at 4.3 MB. Freeing it
+    # afterwards left both alive while the second finished and peaked at 8.3,
+    # which would have made this cap a memory figure after all.
     MAX_WORDS = 15000
 
     def __init__(self, words, form, max_runs: int = 2, meter: str | None = None,
-                 scheme: str | None = None, parts: dict | None = None):
+                 scheme: str | None = None, parts: dict | None = None,
+                 weights: list[float] | None = None, ask: int = 0):
+        if weights is not None:
+            # Checked against the caller's own lengths, before the cap trims
+            # both. Validating afterwards compared two already-truncated lists,
+            # which are equal whatever the caller passed, so on any page over
+            # MAX_WORDS the check stopped checking: at 16,000 words a vector of
+            # 15,999 entries was accepted and one of 14,999 was refused.
+            #
+            # A caller who hands a vector the wrong length otherwise gets an
+            # IndexError from the middle of the table build, naming neither the
+            # caller nor the length. An all-zero vector is worse: every branch
+            # scores zero, nothing is ever kept, and `sample` spins instead of
+            # returning.
+            if len(weights) != len(words):
+                raise ValueError(
+                    f"weights has {len(weights)} entries for {len(words)} words")
+            if weights and not any(weights):
+                # Guarded on the vector being non-empty, because `not any([])`
+                # is True and an empty page is not an all-zero weighting. That
+                # made `climb([])` raise where it used to return None.
+                raise ValueError("weights are all zero, so no poem can be drawn")
+            # Weighting is decided against the ask, so weights without one put
+            # the threshold at WEIGHT_RATIO and let a fourteen-poem rung draw
+            # weighted, which is the regression the threshold exists to stop.
+            # A caller that wants the weights wants to say what it is asking
+            # for, and a default here would decide that quietly.
+            if ask <= 0:
+                raise ValueError("weights need an ask to be weighed against")
+        # Refused in both directions. An ask without weights was accepted and
+        # inert, so the caller got a uniform draw reported as a weighted one,
+        # which is the failure `_draws_weighted` records from keying on the
+        # batch size.
+        #
+        # Asked beside its sibling rather than after the fields are set,
+        # because what sits between them is one CMU lookup per word over as
+        # many as MAX_WORDS of them, and a caller holding the API wrong paid
+        # for the whole page before being told.
+        elif ask:
+            raise ValueError(
+                f"ask={ask} given with no weights, so the draw would be "
+                f"uniform; pass weights too or drop the ask")
         if len(words) > self.MAX_WORDS:
             words = words[:self.MAX_WORDS]
+            if weights is not None:
+                weights = weights[:self.MAX_WORDS]
+        self.weights = weights
+        self.ask = ask
         self.w = words
         self.form = tuple(form)
         self.max_runs = max_runs
         self.syl = [syllables(x.text) for x in words]
         self.line = [getattr(x, "line", "") for x in words]
+        self.scheme = scheme
+        self.parts = parts or {}
+        # Rhyme is a constraint on the last word of a line, so the state does
+        # not grow for it: the class each line must end on is fixed before the
+        # table is built, and checked when a line completes. Enumerating one
+        # table per candidate class is what makes that affordable.
+        if scheme:
+            self.ends = [rhyme_part(w.text) for w in words]
         # Stress is checked as each word is placed rather than after a line
         # exists, which is what made metered forms expensive: fewer than one
         # draw in five hundred scanned, so sixty usable poems cost thirty
@@ -195,14 +294,6 @@ class Space:
         # already in the line, so it is also the offset into the line's
         # pattern, and a word's own stress has to match the slice starting
         # there. A word CMU does not know contributes wildcards.
-        # Rhyme is a constraint on the last word of a line, so the state does
-        # not grow for it: the class each line must end on is fixed before the
-        # table is built, and checked when a line completes. Enumerating one
-        # table per candidate class is what makes that affordable.
-        self.scheme = scheme
-        self.parts = parts or {}
-        if scheme:
-            self.ends = [rhyme_part(w.text) for w in words]
         self.pattern = tuple(meter.split("/")) if meter else None
         if self.pattern:
             self.stress = []
@@ -210,6 +301,8 @@ class Space:
                 st = stress(word.text)
                 self.stress.append(st if st and len(st) == n else "?" * n)
         self._table = None
+        self._wtable = None
+        self._count = None
 
     def _closes(self, i, ln, u, s) -> bool:
         """May word i end line ln, given what that line has to rhyme with?"""
@@ -222,8 +315,17 @@ class Space:
         return want is not None and self.ends[i] == want
 
     def _fits(self, i, ln, u) -> bool:
-        """Does word i's stress match the pattern at this offset?"""
-        if self.pattern is None:
+        """Does word i's stress match the pattern at this offset?
+
+        The `ln` clause is what makes `Enumerator._fits` the same test
+        rather than nearly it. Without it a form with more lines than its
+        meter has parts indexed off the end: the enumerator answered 0
+        where this raised IndexError. Nothing asserted that FORMS and
+        METERS agree, and this PR derives RUNGS from FORMS, so a new form
+        is climbed automatically and one missing slash would have reached
+        the unattended run as a crash.
+        """
+        if self.pattern is None or ln >= len(self.pattern):
             return True
         pat = self.pattern[ln]
         st = self.stress[i]
@@ -235,20 +337,31 @@ class Space:
         return ((((i * (len(self.form) + 1) + ln) * self._U + u)
                  * self._R + r) * 2 + p)
 
-    def _build(self):
+    def _build(self, weights: list[float] | None = None):
         """One flat list, filled from the last word backwards.
 
         Nested lists cost an object header per cell, which a page of this size
         cannot afford. Walking i downwards works because a cell only ever reads
         cells at i+1.
+
+        Unweighted, a cell counts the whole poems that lie down its branch, and
+        `sample` descending in proportion to that is what makes the draw
+        uniform. Given `weights`, a cell instead holds the total weight of
+        those poems, each one the product of the weights of the words it keeps.
+        The same descent then favours the words the weights favour, which is
+        the only reason a sampler reading a 2.5-billion space with sixty draws
+        has any chance of returning something worth reading.
         """
         n, form, syl, line = len(self.w), self.form, self.syl, self.line
         L = len(form)
         self._U = U = max(form) + 1
         self._R = R = self.max_runs + 1
-        table = [0] * ((n + 1) * (L + 1) * U * R * 2)
+        table = [0.0 if weights else 0] * ((n + 1) * (L + 1) * U * R * 2)
 
         for i in range(n, -1, -1):
+            # Hoisted: the branch belongs to the word, not to its 2(L+1)UR cells.
+            wi = (_keep_factor(weights, i)
+                  if weights is not None and i < n else None)
             for ln in range(L, -1, -1):
                 for u in range(U - 1, -1, -1):
                     for r in range(R):
@@ -270,30 +383,105 @@ class Space:
                             if (u + s <= form[ln] and nr <= self.max_runs
                                     and self._fits(i, ln, u)
                                     and self._closes(i, ln, u, s)):
-                                total += table[self._idx(i + 1, ln, u + s, nr, 1)]
+                                down = table[self._idx(i + 1, ln, u + s, nr, 1)]
+                                total += down if wi is None else down * wi
                             table[at] = total
-        self._table = table
+        return table
 
     def count(self) -> int:
-        if self._table is None:
-            self._build()
-        return self._table[self._idx(0, 0, 0, 0, 0)]
+        """How many poems the space holds, exactly.
+
+        Cached as a scalar so the integer table it came from can be released
+        once a weighted table replaces it. The figure is printed in the gallery
+        and compared against the climb's threshold, so it stays an exact
+        integer and is never read off the float table.
+        """
+        if self._count is None:
+            if self._table is None:
+                self._table = self._build()
+            self._count = self._table[self._idx(0, 0, 0, 0, 0)]
+        return self._count
+
+    WEIGHT_RATIO = 4
+    """How many times the ask a space must hold before the draw is weighted.
+
+    Weighting concentrates the draw, so on a space barely larger than the ask it
+    costs coverage without buying choice. One page's ballad rung holds fourteen
+    poems, and weighted it returned the same one over and over until the rung
+    gave up and the page yielded nothing at all.
+
+    The test that matters is whether a weighted draw can still fill the ask with
+    distinct poems, and it is measured. Over the lune and haiku spaces of the
+    first 16 to 43 words of the Moby fixture in tests/test_pipeline.py, at
+    max_runs=2 and an ask of 60, the last space that could not fill it holds
+    2.30x the ask and the first that could holds 2.35x. Four leaves margin: the
+    three spaces nearest 4x returned 80, 83 and 92 distinct poems.
+
+    The fixture has to be named for any of that to mean anything. Reading lune
+    alone moves the crossing to 1.95x and 2.75x, so a figure here without its
+    page and its form cannot be rechecked by anybody.
+
+    A space smaller than this draws uniformly, which is the behaviour every
+    space had before weighting existed.
+    """
+
+    def _draws_weighted(self) -> bool:
+        """Whether `sample` descends the weighted table.
+
+        Decided from the space and the caller's ask, never from a batch size.
+        Keying it on `k` tied the answer to a quantity `ladder._draw` derives
+        from `count()` itself, so `count() <= k` held by construction for every
+        space between the ask and ten times it, and weighting was inert across
+        that whole band. In the metered path the batch also shrinks as the
+        budget is spent, which moved the boundary inside a single call and left
+        one rung's pool a mixture of two distributions.
+        """
+        if self.weights is None:
+            return False
+        return self.count() >= max(1, self.ask) * self.WEIGHT_RATIO
 
     def sample(self, k: int, rng=None) -> list[Candidate]:
-        """Draw k poems uniformly at random from the whole space.
+        """Draw k poems at random from the whole space.
 
-        Uniform because each branch is taken in proportion to how many whole
-        poems lie down it, which is what the table already holds. Without this
-        a ranker sees only whichever corner of the page the walk reached first.
+        Each branch is taken in proportion to what the table holds for it,
+        which without weights is how many whole poems lie down it, so the draw
+        is uniform. Without this a ranker sees only whichever corner of the
+        page the walk reached first.
+
+        With weights the table holds weight instead of count, and the descent
+        draws in proportion to that. Uniform is the wrong target once the space
+        runs to billions: sixty uniform draws out of a space of that size is
+        sixty poems nobody chose.
+
+        The keep branch must be weighted here as well as in `_build`, because a
+        cell holds `skip + w[i] * down` and the branch is only worth its own
+        share of that. Reading the child cell raw instead cancels the weight out
+        of every decision, which left the draw 0.3751 in total variation from
+        the weights it was built with, against 0.0116 once the factor is
+        applied. Both loops take the factor from `_keep_factor` so neither can
+        be changed alone.
         """
         import random
         rng = rng or random.Random()
-        if self._table is None:
-            self._build()
         if not self.count():
             return []
+        if self._draws_weighted():
+            if self._wtable is None:
+                # Released before the weighted table is built, not after.
+                # Nothing reads the integer one once this space draws weighted:
+                # `_draws_weighted` has already cached the count and the choice
+                # of table cannot change for a given space. Freeing it
+                # afterwards left both alive at the moment the second finished,
+                # so the steady state halved and the peak did not move, which
+                # is the figure MAX_WORDS was calibrated against.
+                self._table = None
+                self._wtable = self._build(self.weights)
+            t = self._wtable
+        else:
+            t = self._table
+        w = self.weights if t is self._wtable else None
         n, form, syl, line = len(self.w), self.form, self.syl, self.line
-        t, out = self._table, []
+        out = []
         for _ in range(k):
             i, ln, u, r, p = 0, 0, 0, 0, 0
             lines, cur = [], []
@@ -311,6 +499,8 @@ class Space:
                         if (i < n and u + s <= form[ln] and nr <= self.max_runs
                             and self._fits(i, ln, u)
                             and self._closes(i, ln, u, s)) else 0)
+                if keep and w is not None:
+                    keep *= _keep_factor(w, i)
                 if keep and rng.random() < keep / (keep + skip):
                     cur.append(i)
                     u += s

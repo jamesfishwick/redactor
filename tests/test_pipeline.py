@@ -1648,6 +1648,188 @@ class TestTypographicApostrophes:
         assert stress("they\u2019re") is not None
 
 
+class TestWeightsAreValidated:
+    """`Space` refuses a weights vector it cannot draw from."""
+
+    def _page(self):
+        from redactor.source import Word
+        return [Word(t) for t in MOBY[:12]]
+
+    def test_a_short_vector_names_the_mismatch(self):
+        import pytest
+
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        with pytest.raises(ValueError, match="11 entries for 12 words"):
+            Space(words, FORMS["lune"], max_runs=2, weights=[1.0] * 11)
+
+    def test_an_all_zero_vector_is_refused_instead_of_spinning(self):
+        """Every branch scores zero, nothing is kept, and `sample` never
+        returns. A hang is the one failure a test cannot catch politely."""
+        import pytest
+
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+
+        words = self._page()
+        with pytest.raises(ValueError, match="all zero"):
+            Space(words, FORMS["lune"], max_runs=2, weights=[0.0] * len(words))
+
+
+class TestAskIsRequiredWithWeights:
+    def test_weights_without_an_ask_are_refused(self):
+        """The threshold is `ask * WEIGHT_RATIO`, so no ask put it at 4 and let
+        a fourteen-poem rung draw weighted, which is the regression the
+        threshold exists to stop."""
+        import pytest
+
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        words = [Word(t) for t in MOBY[:20]]
+        with pytest.raises(ValueError, match="need an ask"):
+            Space(words, FORMS["lune"], max_runs=2, weights=weigh.weights(words))
+
+
+class TestLengthCheckSurvivesTheCap:
+    def test_a_mismatch_is_caught_on_a_page_over_the_cap(self):
+        """The check ran after `MAX_WORDS` trimmed both lists, and two
+        already-truncated lists are the same length whatever the caller passed.
+        At 16,000 words a 15,999-entry vector was accepted."""
+        import pytest
+
+        from redactor.candidates import Space
+        from redactor.prosody import FORMS
+        from redactor.source import Word
+
+        n = Space.MAX_WORDS + 1000
+        words = [Word("whale") for _ in range(n)]
+        with pytest.raises(ValueError, match="entries for"):
+            Space(words, FORMS["lune"], max_runs=1,
+                  weights=[1.0] * (n - 1), ask=60)
+
+
+class TestWeightedDraw:
+    """Uniform is the wrong target once a page admits billions."""
+
+    def _page(self, repeat=1):
+        from redactor.source import Word
+        return [Word(t, left=0, top=0, width=9, height=9, line=f"l{i // 12}")
+                for i, t in enumerate(MOBY * repeat)]
+
+    def test_no_weights_counts_what_it_always_counted(self):
+        from redactor.candidates import Enumerator, Space
+        w = self._page()
+        assert Space(w, (5, 7, 5), max_runs=2).count() == \
+            Enumerator(w, (5, 7, 5), max_runs=2).count()
+
+    def test_an_ask_without_weights_is_refused(self):
+        """The guard was one-sided. Weights with no ask raise; an ask with
+        no weights was accepted and inert, so the caller asked to be
+        weighted and got a uniform draw with nothing said."""
+        import pytest
+
+        from redactor.candidates import Space
+        w = self._page()
+        # The pair together is fine, which is what makes the refusal narrow.
+        from redactor import weigh
+        Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1)
+        with pytest.raises(ValueError, match="no weights"):
+            Space(w, (5, 7, 5), max_runs=2, ask=60)
+
+    def test_both_halves_of_the_guard_refuse_before_the_page_is_read(
+            self, monkeypatch):
+        """A refusal after the syllable pass costs a CMU lookup per word.
+
+        `MAX_WORDS` is 15,000, so a caller holding the API wrong paid for the
+        whole page and then got the ValueError. A failure here means one of
+        the two guards has drifted back below `self.syl`.
+        """
+        import pytest
+
+        from redactor import candidates, weigh
+        from redactor.candidates import Space
+        w = self._page()
+        monkeypatch.setattr(candidates, "syllables",
+                            lambda _t: pytest.fail("the page was read first"))
+        with pytest.raises(ValueError, match="no weights"):
+            Space(w, (5, 7, 5), max_runs=2, ask=60)
+        with pytest.raises(ValueError, match="need an ask"):
+            Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w))
+
+    def test_weights_leave_the_count_exact(self):
+        """The gallery prints this number, so weighting must not touch it."""
+        from redactor import weigh
+        from redactor.candidates import Space
+        w = self._page(repeat=2)
+        plain = Space(w, (5, 7, 5), max_runs=2)
+        heavy = Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1)
+        assert heavy.count() == plain.count()
+
+    def test_a_weighted_draw_reaches_for_content_words(self):
+        """The whole point. Uniform sampling of one page gave
+        `a truth almost ever comes the music`, two words off the list of seven."""
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import FUNCTION_WORDS, normalize
+        w = self._page(repeat=3)
+
+        def function_fraction(space):
+            seen = space.sample(40, __import__("random").Random(5))
+            kept = [i for c in seen for line in c.lines for i in line]
+            return sum(normalize(w[i].text) in FUNCTION_WORDS
+                       for i in kept) / len(kept)
+
+        plain = function_fraction(Space(w, (5, 7, 5), max_runs=2))
+        heavy = function_fraction(
+            Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1))
+        assert heavy < plain, f"weighted {heavy:.3f} vs uniform {plain:.3f}"
+
+    def test_a_weighted_draw_is_still_a_valid_poem(self):
+        from redactor import weigh
+        from redactor.candidates import Space
+        from redactor.prosody import syllables
+        w = self._page(repeat=3)
+        space = Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1)
+        for c in space.sample(25, __import__("random").Random(1)):
+            counts = [sum(syllables(w[i].text) for i in line) for line in c.lines]
+            assert counts == [5, 7, 5]
+
+    def test_a_function_word_weighs_less_than_a_content_word(self):
+        from redactor import weigh
+        from redactor.source import Word
+        got = weigh.weights([Word("the"), Word("harpoon")])
+        assert got[0] < got[1]
+
+    def test_a_word_the_page_repeats_weighs_less(self):
+        from redactor import weigh
+        from redactor.source import Word
+        # A stopword on the page. `whale` takes the full floor either way under
+        # the content normaliser, since it is the most repeated content word in
+        # both pages, so the stopword is not what makes the margin. What it
+        # does is make the test discriminate: restoring the all-token
+        # denominator pushes `whale` to 0.8684 and fails the assertion below,
+        # and without a stopword on the page both normalisers agree.
+        page = ["the"] * 20 + ["whale"] * 6 + ["harpoon"]
+        got = weigh.weights([Word(t) for t in page])
+        whale, harpoon = got[20], got[-1]
+        assert whale < harpoon
+        assert whale <= 0.75, f"a word repeated six times weighs {whale:.4f}"
+
+    def test_every_weight_is_at_most_one(self):
+        """Weights multiply down a path, so the bound binds harder the more
+        words a poem keeps. Anything above 1 would invert that into a runaway
+        preference for length."""
+        from redactor import weigh
+        from redactor.source import Word
+        got = weigh.weights([Word(t) for t in MOBY])
+        assert got and all(0 < x <= 1 for x in got)
+
+
 class TestRarityDiscriminates:
     """The rarity signal has to separate the words the sampler chooses between."""
 
