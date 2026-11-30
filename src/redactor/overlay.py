@@ -213,7 +213,8 @@ def _rects(boxes, fill: str) -> str:
 
 def document(png: str, runs, kept, *, style: str, fluid: str, shadow: str,
              seed: int | None, unit: float, pitch: int, spans, size: tuple,
-             tear: int, floor: float) -> str:
+             tear: int, floor: float,
+             column: tuple[int, int] | None = None) -> str:
     """One HTML page that draws the erasure when a browser opens it.
 
     `runs` are the stroke boxes and `kept` the word boxes cut back out of
@@ -230,6 +231,12 @@ def document(png: str, runs, kept, *, style: str, fluid: str, shadow: str,
     width, height = size
     if width <= 0 or height <= 0:
         raise ValueError(f"cannot draw on a {width}x{height} page")
+    # The visible column, which `render._frame` crops to on the other
+    # engine. Marks are still placed in page coordinates and the `viewBox`
+    # moves instead, so a run keeps the coordinates it was measured at.
+    left, shown = column or (0, width)
+    if shown <= 0:
+        raise ValueError(f"cannot show a {shown}px column")
 
     # A browser seeds turbulence from an attribute, so there is no unseeded
     # render here. Asking for no seed gets the same texture every time, which
@@ -242,11 +249,11 @@ def document(png: str, runs, kept, *, style: str, fluid: str, shadow: str,
     frames = []
     for i, (top, tall) in enumerate(spans):
         tag = str(i)
-        rx, ry = -tear, top - tear
-        rw, rh = width + 2 * tear, tall + 2 * tear
+        rx, ry = left - tear, top - tear
+        rw, rh = shown + 2 * tear, tall + 2 * tear
         page = (f'<image id="page-{tag}" xlink:href="{src}" x="0" y="0" '
                 f'width="{width}" height="{height}"/>')
-        band = f'x="0" y="{top}" width="{width}" height="{tall}"'
+        band = f'x="{left}" y="{top}" width="{shown}" height="{tall}"'
         # The kept words come out of this mask as well as out of `spare`.
         # The ghost rides on this one, and a blurred copy of the page at
         # full opacity over a kept word is the word gone: measured on a
@@ -278,8 +285,8 @@ def document(png: str, runs, kept, *, style: str, fluid: str, shadow: str,
                     f'{_rects(runs, paint)}</g>')
         frames.append(
             f'<div class="span" style="height:{tall}px">'
-            f'<svg width="{width}" height="{tall}" '
-            f'viewBox="0 {top} {width} {tall}" '
+            f'<svg width="{shown}" height="{tall}" '
+            f'viewBox="{left} {top} {shown} {tall}" '
             f'xmlns="http://www.w3.org/2000/svg" '
             f'xmlns:xlink="http://www.w3.org/1999/xlink">'
             f'<defs>{"".join(defs)}</defs>{"".join(body)}</svg></div>')

@@ -100,7 +100,16 @@ _POPEN = subprocess.Popen
 # one program. The render tests drive ImageMagick over local files, which is
 # their subject. Anything else wanting to run is a decision, so it belongs
 # here deliberately rather than arriving with a reader.
-MAY_SPAWN = frozenset({"magick"})
+MAY_SPAWN = frozenset({
+    "magick",
+    # The browser engine renders a local file. The guard cannot see a child
+    # process's sockets, so what keeps this offline is CHROME_FLAGS'
+    # --disable-background-networking plus a file:// url, and not the guard.
+    "chromium", "chromium-browser", "google-chrome",
+    "google-chrome-stable", "chrome",
+    # macOS ships it with a space in the basename.
+    "google chrome",
+})
 
 
 def _program(args) -> str:
