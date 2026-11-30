@@ -863,6 +863,51 @@ class TestFluidColor:
         assert fluid > 20
 
 
+class TestTheEdgeShadowComesFromThePaper:
+    """`test_white_paper_gets_white_fluid` says a stroke on a white page has
+    to read by its edges. This is that edge.
+
+    Measured on a 17px fixture before it existed: paper ran 242 to 250 and
+    the fluid over it 242 to 255, so the stroke's whole range sat inside the
+    paper's and the mark read as a slightly cleaner rectangle.
+    """
+
+    PAPER = (250, 248, 242)
+
+    def rgb(self, bg):
+        return tuple(int(render.shadow_color(bg)[i:i + 2], 16)
+                     for i in (1, 3, 5))
+
+    def test_the_shadow_is_darker_than_the_paper(self):
+        assert all(a < b for a, b in zip(self.rgb(self.PAPER), self.PAPER,
+                                         strict=True))
+
+    def test_a_near_white_paper_does_not_turn_to_gold(self):
+        """HLS saturation of a near-white colour is high, and it reads
+        neutral only by being light. Darkened at its own saturation,
+        (250, 248, 242) comes out #b99d49."""
+        r, g, b = self.rgb(self.PAPER)
+        assert max(r, g, b) - min(r, g, b) < 40, "shadow is too colourful"
+
+    def test_it_keeps_the_paper_in_the_family(self):
+        """A warm page gets a warm shadow and a cool page a cool one, the
+        way `fluid_color` keeps the fluid in the paper's family."""
+        warm = self.rgb((237, 212, 188))
+        cool = self.rgb((240, 240, 250))
+        assert warm[0] > warm[2], "warm paper, warm shadow"
+        assert cool[2] > cool[0], "cool paper, cool shadow"
+
+    def test_a_dark_page_keeps_a_shadow(self):
+        """Scaled lightness rather than subtracted, or a dark page clamps
+        to black and the edge disappears where it is needed most."""
+        assert self.rgb((32, 32, 36)) > (0, 0, 0)
+
+    def test_white_paper_gets_a_neutral_shadow(self):
+        r, g, b = self.rgb((255, 255, 255))
+        assert r == g == b
+        assert 0 < r < 255
+
+
 class TestErase:
     def test_rejects_an_unknown_style(self):
         with pytest.raises(ValueError, match="unknown style"):

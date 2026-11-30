@@ -369,6 +369,30 @@ def page_background(png: Path, box, magick: str = "magick") -> tuple[int, int, i
     return best
 
 
+def shadow_color(bg, keep: float = 0.54, hue: float = 0.3) -> str:
+    """The paper in its own shadow, under the lip of a dried stroke.
+
+    Correction fluid sits on top of a page and its edge throws a shadow.
+    On a white page that shadow is the only thing separating a mark from
+    the paper, because `fluid_color` has nowhere lighter to go: measured on
+    a 17px fixture, paper runs 242 to 250 and the fluid over it runs 242 to
+    255, so the stroke's whole range sits inside the paper's.
+
+    Taken from the paper and not from the fluid. The shadow falls on paper,
+    and fluid clamps to white on any light page, which is the case this
+    exists for.
+
+    Lightness is scaled rather than subtracted, so a dark page keeps a
+    shadow instead of clamping to black. Saturation is mostly dropped,
+    because a near-white paper carries high saturation in HLS and only
+    reads neutral by being light. Darkened at its own saturation,
+    (250, 248, 242) comes out #b99d49, which is gold.
+    """
+    h, lum, s = colorsys.rgb_to_hls(*(c / 255 for c in bg))
+    r, g, b = colorsys.hls_to_rgb(h, lum * keep, s * hue)
+    return "#{:02x}{:02x}{:02x}".format(*tuple(round(c * 255) for c in (r, g, b)))
+
+
 def fluid_color(bg, desaturate: float = 0.25, lighten: float = 0.12) -> str:
     """Mix correction fluid for a given paper.
 

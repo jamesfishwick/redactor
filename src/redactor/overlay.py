@@ -36,6 +36,14 @@ LINEAR = 'color-interpolation-filters="sRGB"'
 # distinct set would do; these are fixed so a seed names one texture.
 PASS, WARP, LONG, FINE, EDGE = 331, 449, 613, 977, 1151
 
+EDGE_ALPHA = 0.18
+"""How dark the stroke's own edge shadow goes.
+
+Chosen by eye against four strengths rendered on one page. At 0.28 the
+marks read as paper collage rather than as fluid, and the covered type
+stops ghosting through. This is the value where a stroke still looks
+like a thin film."""
+
 
 def _turbulence(kind: str, freq: str, octaves: int, seed: int,
                 out: str) -> str:
@@ -137,7 +145,8 @@ def brush(seed: int, unit: float, pitch: int) -> str:
 
 
 def fluid_filter(tag: str, seed: int, unit: float, pitch: int,
-                 floor: float, box: tuple[int, int, int, int]) -> str:
+                 floor: float, box: tuple[int, int, int, int],
+                 shadow: str) -> str:
     """Tear the stroke's edges and thin it where the brush was drying.
 
     Alpha only. The fluid's colour is the `fill` on the rects, so nothing
@@ -176,6 +185,21 @@ def fluid_filter(tag: str, seed: int, unit: float, pitch: int,
           f'type="linear" slope="{1 - floor:.3f}" intercept="{floor:.3f}"/>'
           f'</feComponentTransfer>'
         + _multiply("torn", "thin", "paint")
+        # The lip of the dried stroke, throwing a shadow on the paper under
+        # it. On a light page this is the whole of what separates a mark
+        # from the page: `fluid_color` clamps to white, and `GHOST_FLOOR`
+        # leaves four percent of alpha for the texture, so the stroke's own
+        # tonal range sits inside the paper's. Measured on a 17px fixture,
+        # the stroke's standard deviation goes from 3 to 5 with this and
+        # its darkest pixel from 242 to 227, against paper at mean 246.
+        #
+        # Offset and blur scale with the type, or large text gets a
+        # hairline and small text gets a slab. The filter region is already
+        # widened by the tear, which is far more than this reaches.
+        + f'<feDropShadow in="paint" dx="{max(1, round(0.6 * unit))}" '
+          f'dy="{max(1, round(0.6 * unit))}" '
+          f'stdDeviation="{0.6 * unit:.2f}" flood-color="{shadow}" '
+          f'flood-opacity="{EDGE_ALPHA}"/>'
         + "</filter>")
 
 
@@ -187,7 +211,7 @@ def _rects(boxes, fill: str) -> str:
         for x0, y0, x1, y1 in boxes)
 
 
-def document(png: str, runs, kept, *, style: str, fluid: str,
+def document(png: str, runs, kept, *, style: str, fluid: str, shadow: str,
              seed: int | None, unit: float, pitch: int, spans, size: tuple,
              tear: int, floor: float) -> str:
     """One HTML page that draws the erasure when a browser opens it.
@@ -243,7 +267,8 @@ def document(png: str, runs, kept, *, style: str, fluid: str,
                      f'{region} {LINEAR}><feGaussianBlur '
                      f'stdDeviation="{3.5 * unit:.1f}"/></filter>')
             defs.append(fluid_filter(tag, grain, unit, pitch, floor,
-                                     (rx, ry, rw, rh)))
+                                     (rx, ry, rw, rh),
+                                     escape(shadow, quote=True)))
             defs.append(ghost)
             body.append(f'<g mask="url(#strokes-{tag})">'
                         f'<use xlink:href="#page-{tag}" '
