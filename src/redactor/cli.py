@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import random
 import sys
 from pathlib import Path
 
@@ -49,6 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
+    # The candidate draw reads this one. The render, the arbitrary pick and
+    # the fluid mix each build their own from `args.seed`, so one seed
+    # reaches every draw by two routes rather than by one generator. Before
+    # this the climb ran unseeded and three runs of the documented
+    # deterministic invocation gave two poems.
+    rng = random.Random(args.seed)
     form = FORMS.get(args.form) if args.form != "auto" else None
 
     if args.no_image:
@@ -97,7 +104,7 @@ def main(argv=None) -> int:
             print(f"pos: {len(tri)} trigrams learned from the source", file=sys.stderr)
 
     if args.form == "auto":
-        rung = ladder.climb(words, max_runs=args.runs)
+        rung = ladder.climb(words, max_runs=args.runs, rng=rng)
         if rung is None:
             shape_used = next(
                 (sh for sh in ladder.FALLBACK_SHAPES

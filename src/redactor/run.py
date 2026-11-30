@@ -14,6 +14,7 @@ the community has already done the choosing by posting it.
 from __future__ import annotations
 
 import argparse
+import random
 import sys
 from pathlib import Path
 
@@ -33,9 +34,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "an opaque bar")
     # The brush texture and torn edges are drawn from this, so two runs of
     # the same page differ without it. Unset means a fresh one each time,
-    # which is what an agent publishing once an hour wants.
+    # which is what an unattended run wants.
     p.add_argument("--seed", type=int,
-                   help="make the brushwork reproducible")
+                   help="make the whole run reproducible: the candidates "
+                        "drawn and the brushwork")
     p.add_argument("--fluid", metavar="COLOR",
                    help="override the whiteout color; by default it is mixed "
                         "from the page")
@@ -79,7 +81,9 @@ def main(argv=None) -> int:
         print(f"{kind}: {candidate.url}", file=sys.stderr)
         got = agent.erase_page(candidate.url, out=args.out, runs=args.runs,
                                section=getattr(candidate, "section", ""),
-                               rungs=rungs)
+                               rungs=rungs,
+                               rng=None if args.seed is None
+                               else random.Random(args.seed))
         if got is not None:
             job = candidate
             break

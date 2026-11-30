@@ -1749,3 +1749,121 @@ class TestRankerScores:
         from redactor import rank
         pool, _ = self._pool()
         assert rank._pick("9: 5 a poem nobody offered", pool) is None
+
+
+class TestASeedReachesEveryDraw:
+    """`--seed` has to reach the candidate draw, not just the brush.
+
+    README documented `--no-llm --seed 7` as deterministic while the
+    candidates the climb draws ran off an unseeded `random.Random()`, and
+    the section the read picked was drawn unseeded too. Three runs of that
+    exact command on a local fixture gave two different poems. The climb is
+    the one this wires up.
+    """
+
+    def test_erase_page_seeds_the_climb(self, monkeypatch, tmp_path):
+        from redactor import agent, ladder
+
+        seen = {}
+
+        def fake_read_page(url, png, **kw):
+            return [Word("w", width=4)] * 3, tmp_path / "p.png"
+
+        def fake_climb(words, **kw):
+            seen["climb"] = kw.get("rng")
+
+        monkeypatch.setattr(dom, "read_page", fake_read_page)
+        monkeypatch.setattr(ladder, "climb", fake_climb)
+        mine = __import__("random").Random(7)
+        agent.erase_page("u", out=tmp_path, rng=mine)
+        assert seen["climb"] is mine, "the climb drew its candidates unseeded"
+
+
+class TestTheSeedReachesTheCli:
+    """`--seed 7` is the README's own claim and nothing made it to CI.
+
+    Dropping `rng=rng` from the climb in `cli.py` left the suite green, and
+    so did dropping the generator in `run.py`, because nothing imports
+    either entry point. The existing cover is on `agent.erase_page`, a
+    layer below the wiring that broke.
+    """
+
+    def _poem(self, monkeypatch, tmp_path, seed):
+        from test_pipeline import MOBY
+
+        from redactor import cli, dom, render, source
+
+        ws = [source.Word(t, left=10 + 40 * i, top=10, width=36, height=12,
+                          line="r0")
+              for i, t in enumerate(MOBY)]
+        monkeypatch.setattr(dom, "read_page",
+                            lambda *a, **k: (ws, tmp_path / "p.png"))
+        monkeypatch.setattr(render, "erase", lambda *a, **k: tmp_path / "e.png")
+        out = []
+        monkeypatch.setattr("builtins.print",
+                            lambda *a, **k: out.append(" ".join(map(str, a))))
+        cli.main(["u", "--no-llm", "--no-pos", "--seed", str(seed),
+                  "-o", str(tmp_path)])
+        return "\n".join(out)
+
+    def test_the_same_seed_gives_the_same_poem(self, monkeypatch, tmp_path):
+        a = self._poem(monkeypatch, tmp_path, 7)
+        b = self._poem(monkeypatch, tmp_path, 7)
+        assert a, "the run produced no output, so nothing is compared"
+        assert a == b
+
+    def test_a_different_seed_can_give_a_different_poem(self, monkeypatch,
+                                                        tmp_path):
+        """Without this the equality above passes on a pipeline that always
+        returns the same poem whatever the seed."""
+        seen = {self._poem(monkeypatch, tmp_path, n) for n in range(12)}
+        assert len(seen) > 1, "the seed changes nothing, so it is not read"
+
+
+class TestRunSeedsTheErase:
+    """The other half of `--seed`, on the path that publishes unattended.
+
+    `cli.main` has a test. `run.main` did not, and nothing imports it except
+    an AST walk over its parser, so dropping the generator it builds left
+    the whole suite green on the reader that actually ships poems.
+    """
+
+    def test_run_hands_erase_page_a_generator_when_seeded(self, monkeypatch,
+                                                          tmp_path):
+        import random as _random
+
+        from redactor import agent, run
+
+        seen = {}
+
+        def fake_erase(url, **kw):
+            seen["rng"] = kw.get("rng")
+
+        monkeypatch.setattr(agent, "erase_page", fake_erase)
+        monkeypatch.setattr(run.rank, "discover", lambda *a, **k: "conn")
+        monkeypatch.setattr(run.agent, "next_job", lambda *a, **k: (
+            "page", [type("J", (), {"url": "u", "section": ""})()]))
+        monkeypatch.setattr(run.agent, "gallery", lambda *a, **k: [])
+        monkeypatch.setattr(run.agent, "forms_in", lambda g: [])
+        run.main(["--seed", "7", "-o", str(tmp_path)])
+        assert isinstance(seen.get("rng"), _random.Random), \
+            "the seeded run drew its candidates unseeded"
+
+    def test_an_unseeded_run_hands_none(self, monkeypatch, tmp_path):
+        """Unattended is the default and must stay a fresh draw, so this
+        pins the other direction rather than only the presence."""
+        from redactor import agent, run
+
+        seen = {}
+
+        def fake_erase(url, **kw):
+            seen["rng"] = kw.get("rng")
+
+        monkeypatch.setattr(agent, "erase_page", fake_erase)
+        monkeypatch.setattr(run.rank, "discover", lambda *a, **k: "conn")
+        monkeypatch.setattr(run.agent, "next_job", lambda *a, **k: (
+            "page", [type("J", (), {"url": "u", "section": ""})()]))
+        monkeypatch.setattr(run.agent, "gallery", lambda *a, **k: [])
+        monkeypatch.setattr(run.agent, "forms_in", lambda g: [])
+        run.main(["-o", str(tmp_path)])
+        assert seen.get("rng", "missing") is None
