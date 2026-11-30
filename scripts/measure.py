@@ -114,8 +114,15 @@ def forms_table(url: str) -> str:
         if scheme:
             classes = sorted(rhyme_classes(words).items(),
                              key=lambda kv: -len(kv[1]))[:RHYME_TRIES]
-            # Summing is exact rather than an estimate: a poem's last word has
-            # exactly one rhyming part, so the classes partition the space.
+            # A lower bound, not a total. Each poem is counted once, since
+            # its last word has exactly one rhyming part, but the classes do
+            # not cover the space: `rhyme_classes` drops function words and
+            # any part with fewer than three distinct words, and only the
+            # largest RHYME_TRIES of what survives is summed. Measured on
+            # the first 700 words of chapter 1 of Title 17 at
+            # <https://www.law.cornell.edu/uscode/text/17>, couplet,
+            # max_runs=2: all 243 rhyme parts sum to 1,432 and the classes
+            # this sums over give 1,084, which is 75.7% of them.
             admits = sum(
                 Space(words, form, max_runs=2, meter=METERS.get(name),
                       scheme=scheme, parts={"A": part}).count()
@@ -140,6 +147,11 @@ def forms_table(url: str) -> str:
         shown = f"{pct:.2f}%" if pct >= 0.01 or pct == 0 else "<0.01%"
         out.append(f"| {'`' + name + '`':<{nw}} | {shown:>7} | "
                    f"{fits:>14,} | {kind:<{kw}} |")
+    out.append("")
+    out.append("A rhymed row is a lower bound. Its figure sums the largest "
+               f"{RHYME_TRIES} rhyme classes on the page, and those do not "
+               "cover it: function words are dropped, and so is any rhyme "
+               "fewer than three distinct words share.")
     out.append("")
     out.append(f"Regenerate with `scripts/measure.py forms {url}`.")
     return "\n".join(out)

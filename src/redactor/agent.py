@@ -155,11 +155,16 @@ SHOT = (1100, 5000)
 
 def erase_page(url: str, *, out: Path, runs: int = 2,
                shot_size: tuple[int, int] = SHOT, section: str = "",
-               rungs: tuple[str, ...] | None = None):
+               rungs: tuple[str, ...] | None = None, rng=None):
     """Read the page, enumerate its erasures. Returns (words, rung, shot) or None.
 
     `MIN_WORDS` is the bar here because this path publishes unattended, so a
     page too thin to give a wide choice is better skipped than erased.
+
+    `rng` is the climb's, which is the only draw left here now that the read
+    returns the whole article rather than one section of it. Leaving it None
+    draws unseeded, which is what an unattended caller wants and means that
+    run's poem cannot be derived again from its URL alone.
     """
     from . import dom, ladder
 
@@ -173,7 +178,7 @@ def erase_page(url: str, *, out: Path, runs: int = 2,
     # Part-of-speech pruning is not wired into the sampler, so tagging here
     # would load spaCy and change nothing. Contiguity carries the grammar.
     rung = ladder.climb(words, max_runs=runs,
-                        rungs=rungs or ladder.RUNGS)
+                        rungs=rungs or ladder.RUNGS, rng=rng)
     if rung is None:
         return None
     return words, rung, shot
