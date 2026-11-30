@@ -1480,7 +1480,12 @@ class TestTheRescueLogCountsBothThings:
         # A long page draws one section, so the two numbers differ and the
         # line cannot report one of them twice. With both the same, calling
         # the matched pool the kept words was free to reinstate.
-        raw = [{"t": f"w{i}", "x": 10, "y": i * 20, "w": 40, "h": 12,
+        #
+        # Letters only, because `normalize_ok` refuses a token carrying a
+        # digit and the read applies it. A synthetic `w0`-style fixture
+        # empties the pool and the read comes back None.
+        raw = [{"t": f"w{chr(97 + i // 26)}{chr(97 + i % 26)}",
+                "x": 10, "y": i * 20, "w": 40, "h": 12,
                 "chrome": True, "tag": "P", "sec": i // 200}
                for i in range(400)]
         probe = TestReadReportsItsVerdict()
@@ -2358,3 +2363,97 @@ class TestFurnitureInsideTheMarkedArticle:
         assert "recipe" in got, "the fixture never produced the prose"
         assert not got["recipe"]
         assert not got["winter"]
+
+
+class TestADigitCannotReachThePool:
+    """The gate the OCR path applies and this one never did.
+
+    `prosody` counts syllables from letters, so a token carrying a digit is
+    worth none: "2026" counted zero and "52-year-old" counted two. One
+    published tanka's second line read "grandmother's 52-year-old Christmas"
+    at a counted seven against a spoken ten.
+    """
+
+    def test_a_numeral_is_dropped_from_the_pool(self, monkeypatch, tmp_path):
+        probe = TestReadReportsItsVerdict()
+        got, _, said = probe._read(monkeypatch, tmp_path, raw_words(
+            ["Call", "me", "2026", "Ishmael", "52-year-old", "some", "years"]))
+        assert got is not None
+        assert [w.text for w in got.words] == [
+            "Call", "me", "Ishmael", "some", "years"]
+        assert any("carry a digit" in m for m in said), said
+
+    def test_a_page_of_numerals_says_why_it_gave_nothing(self, monkeypatch,
+                                                         tmp_path):
+        """This exit returned None with nothing in the log. A page that is
+        mostly numerals empties the pool here, and so does a Cyrillic, Greek
+        or CJK page, which carries no letter `normalize_ok` counts."""
+        probe = TestReadReportsItsVerdict()
+        got, verdict, said = probe._read(monkeypatch, tmp_path,
+                                         raw_words(["2026", "1965", "52"]))
+        assert got is None
+        assert verdict.refused is False, \
+            "an uncountable page is not a refusal, so the fallbacks still run"
+        assert any("carries a digit" in m for m in said), said
+
+    def test_an_empty_read_still_says_that_instead(self, monkeypatch,
+                                                   tmp_path):
+        """The two emptinesses are different and the log has to tell them
+        apart: one is a page the reader found and the gate refused."""
+        probe = TestReadReportsItsVerdict()
+        got, _, said = probe._read(monkeypatch, tmp_path, [])
+        assert got is None
+        assert any("no usable words" in m for m in said), said
+        assert not any("carries a digit" in m for m in said), said
+
+
+class TestTheCaptureHoldsEveryWordItKeeps:
+    """A word outside the clip still has a box pointing at the page.
+
+    Kept, it is erased around and rendered against pixels the image does not
+    contain. `_clip` cuts on both axes: it caps the height at `MAX_CAPTURE`,
+    which is where ImageMagick refuses an image, and it fixes x at 0 with
+    the width at the viewport, so a horizontally overflowing page puts words
+    past the right edge.
+    """
+
+    def test_a_word_below_the_capture_is_dropped(self, monkeypatch, tmp_path):
+        from redactor import dom
+
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(["near", "far"])
+        raw[1]["y"] = dom.MAX_CAPTURE + 5_000
+        got, _, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        assert [w.text for w in got.words] == ["near"]
+        assert any("outside the capture" in m for m in said), said
+
+    def test_a_word_past_the_right_edge_is_dropped(self, monkeypatch,
+                                                   tmp_path):
+        """The half that was never asked. A wide `pre` is the ordinary way to
+        get one, and `render.column` has no x clamp to catch it."""
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(["inside", "beyond"])
+        raw[1]["x"] = 4_000
+        got, _, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is not None
+        assert [w.text for w in got.words] == ["inside"]
+        assert any("outside the capture" in m for m in said), said
+
+    def test_a_page_entirely_outside_the_capture_says_so(self, monkeypatch,
+                                                         tmp_path):
+        """Reachable on the x axis only, which is worth saying.
+
+        `_clip` takes its top and bottom from the words themselves, so a
+        page cannot fall below its own clip however tall it is: the clip
+        follows it down and only the spread past `MAX_CAPTURE` is lost. The
+        width is fixed at the viewport whatever the words do, so a page laid
+        out entirely to the right of it loses everything.
+        """
+        probe = TestReadReportsItsVerdict()
+        raw = raw_words(["alpha", "beta"])
+        for w in raw:
+            w["x"] = 4_000
+        got, _, said = probe._read(monkeypatch, tmp_path, raw)
+        assert got is None
+        assert any("outside the capture" in m for m in said), said

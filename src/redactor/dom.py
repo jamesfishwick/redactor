@@ -401,7 +401,7 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 "`playwright install chromium`.")
         return None
 
-    from .source import Word
+    from .source import Word, normalize_ok
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--no-sandbox"])
@@ -427,6 +427,24 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             raw = page.evaluate(EXTRACT)
             title = page.title()
             kept, rescued, named = _choose(raw, body_only, section, rng)
+            # The same gate the OCR path applies, which this one never did.
+            # `prosody` counts syllables from letters, so a token carrying a
+            # digit is worth none: "2026" counted zero and "52-year-old"
+            # counted two, and one published tanka's second line read
+            # "grandmother's 52-year-old Christmas" at a counted seven
+            # against a spoken ten. A token worth zero can also be inserted
+            # anywhere in a line at no cost, so the draw has an active
+            # reason to prefer one.
+            #
+            # Applied after `_choose` rather than inside `EXTRACT`, so the
+            # wall and challenge checks below still see the page as it
+            # reads. A numeral is not furniture, and dropping it earlier
+            # would spend the eighty-word window `is_wall` gets.
+            countable = [w for w in kept if normalize_ok(w["t"])]
+            if log and len(countable) < len(kept):
+                log(f"{len(kept) - len(countable)} of {len(kept)} words "
+                    f"carry a digit and cannot be counted, so they are "
+                    f"dropped")
             if verdict is not None:
                 verdict.named = named
             # Both verdicts are about the page, so both are asked of the
@@ -478,13 +496,20 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
             if verdict is not None:
                 verdict.refused = refused
                 verdict.walled = walled
-            if refused or walled or not kept:
+            if refused or walled or not countable:
                 if log:
                     log("this reads as the wrong page, so it is refused"
                         if refused else
                         "this is a wall standing in for the article, so the "
                         "read is dropped" if walled else
-                        "the page gave no usable words")
+                        # Separated from an empty read, because a page whose
+                        # every token carries a digit is a page the reader
+                        # found and the gate refused. A Cyrillic, Greek or
+                        # CJK page empties the same way, and this exit used
+                        # to return None with nothing in the log.
+                        "every word the page gave carries a digit or no "
+                        "letter at all, so none of them can be counted"
+                        if kept else "the page gave no usable words")
                 browser.close()
                 return None
             # Logged after the refusal, not before it. Announcing words as
@@ -500,15 +525,31 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 # poem came from where it did.
                 head = " ".join(w["t"] for w in kept[:7])
                 log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
-            clip = _clip(kept, width)
+            clip = _clip(countable, width)
             page.screenshot(path=str(png), full_page=True, clip=clip)
-        except Exception:  # noqa: BLE001 - a browser fails unpredictably
+        except Exception as e:  # noqa: BLE001 - a browser fails unpredictably
+            # Said rather than swallowed. This was the one exit in `read`
+            # that returned None with nothing in the log, so a page that
+            # failed at the screenshot was indistinguishable from one with
+            # no words in it, and the two want different fallbacks.
+            if log:
+                log(f"the capture failed after the page was read: {e}")
             browser.close()
             return None
         browser.close()
 
+    inside = _within(countable, clip)
+    if not inside:
+        if log:
+            log(f"all {len(countable)} words sit outside the capture, "
+                f"so there is nothing to erase against")
+        return None
+    if log and len(inside) < len(countable):
+        log(f"{len(countable) - len(inside)} words of {len(countable)} fall "
+            f"outside the capture and are dropped")
+
     words, sections = [], []
-    for w, line in zip(kept, _line_ids(kept), strict=True):
+    for w, line in zip(inside, _line_ids(inside), strict=True):
         words.append(Word(
             text=w["t"],
             # Boxes are reported against the page, the capture starts at the
@@ -733,6 +774,27 @@ def _clip(kept, width: int) -> dict:
     bottom = max(w["y"] + w["h"] for w in kept) + 60
     return {"x": 0, "y": top, "width": width,
             "height": min(bottom - top, MAX_CAPTURE)}
+
+
+def _within(kept, clip) -> list:
+    """The words the capture actually holds.
+
+    A word outside the clip still has a box, and the box still points at
+    somewhere on the page, so it would be kept, erased around, and rendered
+    against pixels the image does not contain.
+
+    Both axes, because the clip cuts on both. `MAX_CAPTURE` caps the height
+    at 30,000px, which is where ImageMagick refuses an image, so the bottom
+    of a very long page falls outside. And the clip fixes x at 0 with the
+    width at the viewport, so whatever a horizontally overflowing page puts
+    past the right edge falls outside too. A wide `pre` is the ordinary way
+    to get one.
+    """
+    floor_ = clip["y"] + clip["height"]
+    right = clip["x"] + clip["width"]
+    return [w for w in kept
+            if w["y"] >= clip["y"] and w["y"] + w["h"] <= floor_
+            and w["x"] >= clip["x"] and w["x"] + w["w"] <= right]
 
 
 def named_section(read: Read, start: str, cap: int = 4000):
