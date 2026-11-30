@@ -116,14 +116,13 @@ def publish(connection: str, repo: str, *, url: str, poem: str, form: str,
     return written
 
 
+# One paragraph per line. The agent rewrites this header from here on every
+# publish, so a hand-reflowed GALLERY.md is overwritten within two hours.
 GALLERY_HEAD = """# Gallery
 
-Every erasure this agent has published, newest first. Each one deletes words
-from a single page and keeps the rest in their original order.
+Every erasure this agent has published, newest first. Each one deletes words from a single page and keeps the rest in their original order.
 
-The agent writes this file. It was pruned once by hand, after the reader
-learned to skip page furniture: several early entries had erased a cookie
-banner or a nav bar rather than an article.
+The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
 """
 
@@ -165,7 +164,10 @@ def _prepend_gallery(connection: str, repo: str, *, stamp: str, url: str,
     if image_url:
         entry += [f"![erasure]({image_url})", ""]
     entry += [(f"{form}, from <{url}>. "
-              f"[Full entry](https://github.com/{repo}/tree/main/{folder})"), "", "---", ""]
+              f"[Full entry](https://github.com/{repo}/tree/main/{folder})"),
+              # Two blanks, because `body` opens on the next entry's `##`
+              # and a rule has to be clear of the heading under it.
+              "", "---", "", ""]
 
     put_file(connection, repo, "GALLERY.md",
              (GALLERY_HEAD + "\n".join(entry) + body).encode(),
