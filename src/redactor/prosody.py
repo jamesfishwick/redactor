@@ -27,11 +27,38 @@ _WORD = re.compile(r"[^a-zA-Z']")
 # syllables against 3 and returning no stress at all. An opening quote and an
 # acute accent can only ever do that, since neither is a word-internal
 # apostrophe in any English spelling.
+#
+# Narrowing the fold fixed the curly case and not the bug. `_WORD` keeps an
+# ASCII apostrophe wherever it sits, so a word in plain quotes still leaves
+# the dictionary; `_phones` is what answers for that, since the fix there is
+# a second lookup rather than a different spelling.
 _INNER = re.compile(r"(?<=[A-Za-z])[\u2019\u02bc\uff07\u2018\u00b4](?=[A-Za-z])")
 
 
 def normalize(word: str) -> str:
     return _WORD.sub("", _INNER.sub("'", word)).lower()
+
+
+def _phones(word: str) -> list[str]:
+    """CMU's pronunciations for a normalised word, quotes around it allowed.
+
+    Asked of the word as it stands first, because CMU spells some of its own
+    entries with an edge apostrophe and those are the entries that need one:
+    `walkin'` is in the dictionary and `walkin` is not.
+
+    Stripped only when that fails, which is where a quoted word lands. The
+    fold above keeps an ASCII apostrophe wherever it sits, so `'idea'` in
+    plain quotes is a word CMU has never heard of: 2 syllables against 3
+    from the vowel-group estimate, and no stress at all, so a quoted word
+    left the metre gate without being refused by it. Measured over the
+    tokens a page actually carries, the strip recovers `'idea'`, `'quiet'`,
+    `boats'` and `cannon'`, and the first lookup is what keeps `walkin'`.
+    """
+    found = pronouncing.phones_for_word(word)
+    if found:
+        return found
+    bare = word.strip("'")
+    return pronouncing.phones_for_word(bare) if bare != word else []
 
 
 # Initialisms an ordinary word is spelled the same as. CMU reads most
@@ -57,7 +84,7 @@ def syllables(word: str) -> int:
     w = normalize(word)
     if not w:
         return 0
-    phones = pronouncing.phones_for_word(w)
+    phones = _phones(w)
     if phones:
         return pronouncing.syllable_count(phones[0])
     return max(1, len(re.findall(r"[aeiouy]+", w)))
@@ -67,7 +94,7 @@ def syllables(word: str) -> int:
 def stress(word: str) -> str | None:
     """CMU stress digits. Monosyllables return '?' because meter decides them."""
     w = normalize(word)
-    phones = pronouncing.phones_for_word(w)
+    phones = _phones(w)
     if not phones:
         return None
     s = pronouncing.stresses(phones[0])
@@ -82,7 +109,7 @@ def rhyme_part(word: str) -> str | None:
     `rations` and `nations` do not, their stressed vowels differing.
     """
     w = normalize(word)
-    phones = pronouncing.phones_for_word(w)
+    phones = _phones(w)
     return pronouncing.rhyming_part(phones[0]) if phones else None
 
 

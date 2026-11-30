@@ -366,6 +366,60 @@ class TestControlsAndSocialRows:
         assert got["Follow"], "a two-platform row escaped"
         assert not got["pudding"], "the article prose was called furniture"
 
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_list_built_share_row_is_furniture(self):
+        """The commonest share-row markup, and the rule could not see it.
+
+        Judged at the innermost block each `li` holds one platform, so the
+        count never reached two and every label came back as prose. Nothing
+        caught that: the other fixtures here put their links in one
+        paragraph, which is the shape a trailer takes and not the shape an
+        icon bar takes.
+        """
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<ul class='share'>"
+            "<li><a href='https://www.facebook.com/x'>Facebook</a></li>"
+            "<li><a href='https://x.com/y'>X</a></li>"
+            "</ul></article></body></html>")
+        for word in ("Facebook", "X"):
+            assert word in got, f"the fixture never produced {word!r}"
+            assert got[word], f"{word!r} reached the pool as prose"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_div_per_icon_share_row_is_furniture(self):
+        """The same hole, one tag down. A row of nested divs put each link
+        alone in its own block, so the labels came back as body words in the
+        middle of the article."""
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<div class='share'>"
+            "<div><a href='https://www.facebook.com/x'>Facebook</a></div>"
+            "<div><a href='https://www.instagram.com/y'>Instagram</a></div>"
+            "</div></article></body></html>")
+        for word in ("Facebook", "Instagram"):
+            assert word in got, f"the fixture never produced {word!r}"
+            assert got[word], f"{word!r} reached the pool as prose"
+        assert not got["pudding"], "the article prose was called furniture"
+
+    @pytest.mark.allow_subprocess   # a real CSS selector engine is the subject
+    def test_a_list_of_article_links_is_not_a_row(self):
+        """The climb stops where prose starts, and a related-links list is
+        the case that tests it: every item is a link and no two of them are
+        social, so the list survives."""
+        got = self._chrome(
+            "<!doctype html><html><body><article>"
+            "<p>Daphne steamed the pudding every autumn.</p>"
+            "<ul><li><a href='/recipes/winter'>Winter recipes</a></li>"
+            "<li><a href='https://x.com/y'>Our feed</a></li>"
+            "</ul></article></body></html>")
+        for word in ("Winter", "feed"):
+            assert word in got, f"the fixture never produced {word!r}"
+            assert not got[word], f"{word!r} was called furniture"
+
     @pytest.mark.allow_subprocess   # a real layout engine is the subject here
     def test_one_social_link_in_a_sentence_is_not_a_row(self):
         """A paragraph may name a website without being a share bar. The
@@ -646,7 +700,7 @@ class TestChromeFilterCannotEmptyThePage:
     def test_an_all_chrome_page_is_kept_rather_than_dropped(self):
         from redactor import dom
         raw = [{"t": f"w{i}", "chrome": True, "sec": 0} for i in range(40)]
-        kept, why, rescued = dom._body_words(raw)
+        kept, why, rescued = dom._body_words(raw, allowlisted=True)
         assert len(kept) == 40
         assert rescued, "the caller must be told these are unverified"
         assert why == "", why
@@ -655,13 +709,13 @@ class TestChromeFilterCannotEmptyThePage:
         from redactor import dom
         raw = ([{"t": "nav", "chrome": True, "sec": 0}]
                + [{"t": f"w{i}", "chrome": False, "sec": 0} for i in range(5)])
-        kept, _why, rescued = dom._body_words(raw)
+        kept, _why, rescued = dom._body_words(raw, allowlisted=True)
         assert [w["t"] for w in kept] == ["w0", "w1", "w2", "w3", "w4"]
         assert not rescued
 
     def test_an_empty_read_is_still_empty(self):
         from redactor import dom
-        assert dom._body_words([]) == ([], "", False)
+        assert dom._body_words([], allowlisted=True) == ([], "", False)
 
     def test_a_declining_extractor_is_not_an_allowlist_pass(self):
         """An empty note means the allowlist ran, and it could not.
@@ -1133,7 +1187,7 @@ class TestReadReportsItsVerdict:
 
         return PW
 
-    def _read(self, monkeypatch, tmp_path, raw, title="A page"):
+    def _read(self, monkeypatch, tmp_path, raw, title="A page", section=""):
         import sys
         import types
 
@@ -1153,7 +1207,7 @@ class TestReadReportsItsVerdict:
         monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
         verdict = dom.Verdict()
         said = []
-        got = dom.read("https://e.com/p", tmp_path / "p.png",
+        got = dom.read("https://e.com/p", tmp_path / "p.png", section=section,
                        verdict=verdict, log=said.append)
         return got, verdict, said
 
@@ -1203,6 +1257,32 @@ class TestReadReportsItsVerdict:
         assert verdict.refused is False
         # Said only now that the words really are kept.
         assert any("are unverified" in m for m in said)
+
+    def test_the_rescue_line_counts_the_words_it_kept(
+            self, monkeypatch, tmp_path):
+        """The line carries two counts and nothing made them differ.
+
+        Every other read here asks for the whole article, where `_choose`
+        hands back the pool it was given, so the words that matched the
+        filter and the words kept are the same number. The line could report
+        either one twice and read correct. Asking for a named part makes them
+        diverge, so a count taken from the wrong list fails here.
+        """
+        import re
+
+        raw = raw_words(BODY, chrome=True)
+        # Four words to a heading, which is what `_named_raw` walks: it stops
+        # at the third distinct one.
+        for i, word in enumerate(raw):
+            word["sec"] = i // 4
+        got, _verdict, said = self._read(monkeypatch, tmp_path, raw,
+                                         section=BODY[0])
+        assert got is not None
+        line = next(m for m in said if "are unverified" in m)
+        matched, kept = (int(n) for n in re.findall(r"\d+", line))
+        assert matched == len(raw)
+        assert kept < matched, \
+            "the named part took the whole page, so nothing is tested"
 
 
 class TestTheChallengeListMatchesTheRealWording:
@@ -2292,7 +2372,7 @@ class TestFurnitureInsideTheArticle:
         # EXTRACT reports the allowlist as `off` and the selector list as
         # `chrome`; `_body_words` rules on which to honour. Both are applied
         # here, which is what the read does on a page the filter fits.
-        kept, why, _ = dom._body_words(raw)
+        kept, why, _ = dom._body_words(raw, allowlisted=True)
         kept = [w["t"] for w in kept]
         assert why == "", why
         assert "pudding" in kept, "the prose was dropped with the furniture"
@@ -2350,12 +2430,12 @@ class TestTheAllowlistCannotEmptyAPage:
                 + [{"t": "b", "chrome": False, "off": True}] * dropped)
 
     def test_a_working_allowlist_is_honoured(self):
-        words, why, _ = dom._body_words(self._pool(80, 20))
+        words, why, _ = dom._body_words(self._pool(80, 20), allowlisted=True)
         assert len(words) == 80
         assert why == "", why
 
     def test_an_allowlist_that_matches_nothing_is_refused(self):
-        words, why, _ = dom._body_words(self._pool(0, 100))
+        words, why, _ = dom._body_words(self._pool(0, 100), allowlisted=True)
         assert len(words) == 100, "the page was emptied by its own filter"
         assert "0 of 100" in why
         assert "selectors alone" in why, why
@@ -2363,15 +2443,15 @@ class TestTheAllowlistCannotEmptyAPage:
     def test_the_fallback_says_so(self):
         """Silence here would mean furniture in a poem with nothing in the log
         to explain where it came from."""
-        words, why, _ = dom._body_words(self._pool(5, 95))
+        words, why, _ = dom._body_words(self._pool(5, 95), allowlisted=True)
         assert len(words) == 100
         assert why, "the coarse filter was used with no note"
 
     def test_the_threshold_is_the_only_thing_deciding(self):
         n = 100
         edge = int(dom.KEEP_AT_LEAST * n)
-        assert dom._body_words(self._pool(edge, n - edge))[1] == ""
-        assert dom._body_words(self._pool(edge - 1, n - edge + 1))[1] != ""
+        assert dom._body_words(self._pool(edge, n - edge), allowlisted=True)[1] == ""
+        assert dom._body_words(self._pool(edge - 1, n - edge + 1), allowlisted=True)[1] != ""
 
     def test_a_page_the_selectors_emptied_is_rescued(self):
         """Kept and flagged, rather than dropped.
@@ -2383,10 +2463,10 @@ class TestTheAllowlistCannotEmptyAPage:
         puts the consent phrases in front of them.
         """
         raw = [{"t": "a", "chrome": True, "off": True}] * 5
-        words, why, rescued = dom._body_words(raw)
+        words, why, rescued = dom._body_words(raw, allowlisted=True)
         assert len(words) == 5
         assert rescued
         assert why == "", why
 
     def test_nothing_in_means_nothing_out(self):
-        assert dom._body_words([]) == ([], "", False)
+        assert dom._body_words([], allowlisted=True) == ([], "", False)

@@ -321,6 +321,41 @@ class TestTypographicApostrophes:
         assert rhyme_part(quoted) == rhyme_part(bare)
         assert stress(quoted) is not None, "CMU lost the word"
 
+    @pytest.mark.parametrize("quoted,bare", [
+        ("'idea'", "idea"), ("'quiet'", "quiet"), ("boats'", "boats"),
+        ("cannon'", "cannon"),
+    ])
+    def test_an_ascii_quoted_word_keeps_its_cmu_entry(self, quoted, bare):
+        """Narrowing the fold fixed the curly half and left this one.
+
+        `normalize` keeps an ASCII apostrophe wherever it sits, which is the
+        mark it exists to keep, so `'idea'` in plain quotes is a word CMU has
+        never held: 2 syllables against 3 and no stress at all, which makes
+        it a wildcard at every metrical position while the table still counts
+        the poem. The test above cannot see this, since a curly quote never
+        survives `normalize` to begin with.
+        """
+        from redactor.prosody import normalize, rhyme_part, stress, syllables
+
+        assert normalize(quoted) != bare, \
+            "the fixture lost its mark, so this tests the fold again"
+        assert syllables(quoted) == syllables(bare)
+        assert stress(quoted) == stress(bare)
+        assert rhyme_part(quoted) == rhyme_part(bare)
+        assert stress(quoted) is not None, "CMU lost the word"
+
+    def test_an_entry_cmu_spells_with_an_apostrophe_keeps_it(self):
+        """Why the strip is a fallback and not part of `normalize`.
+
+        CMU holds `walkin'` and not `walkin`, so stripping before the lookup
+        would trade one class of word for another: the dialect spelling is in
+        the dictionary precisely because of the mark.
+        """
+        from redactor.prosody import stress, syllables
+
+        assert syllables("walkin'") == 2
+        assert stress("walkin'") == "10"
+
     def test_the_count_is_the_one_cmu_gives_not_the_estimate(self):
         """`they're` is the case where the fallback disagreed.
 
@@ -872,6 +907,26 @@ class TestWeightedDraw:
         Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w), ask=1)
         with pytest.raises(ValueError, match="no weights"):
             Space(w, (5, 7, 5), max_runs=2, ask=60)
+
+    def test_both_halves_of_the_guard_refuse_before_the_page_is_read(
+            self, monkeypatch):
+        """A refusal after the syllable pass costs a CMU lookup per word.
+
+        `MAX_WORDS` is 15,000, so a caller holding the API wrong paid for the
+        whole page and then got the ValueError. A failure here means one of
+        the two guards has drifted back below `self.syl`.
+        """
+        import pytest
+
+        from redactor import candidates, weigh
+        from redactor.candidates import Space
+        w = self._page()
+        monkeypatch.setattr(candidates, "syllables",
+                            lambda _t: pytest.fail("the page was read first"))
+        with pytest.raises(ValueError, match="no weights"):
+            Space(w, (5, 7, 5), max_runs=2, ask=60)
+        with pytest.raises(ValueError, match="need an ask"):
+            Space(w, (5, 7, 5), max_runs=2, weights=weigh.weights(w))
 
     def test_weights_leave_the_count_exact(self):
         """The gallery prints this number, so weighting must not touch it."""
@@ -1614,6 +1669,40 @@ class TestErasePixels:
         assert self.contrast(dest, (40, 40, 140, 64)) > 0.15, "kept word lost"
         assert self.contrast(dest, (240, 40, 340, 64)) < 0.06, "erased word survived"
 
+    def test_the_brush_counts_lines_of_type_not_line_ids(self, tmp_path,
+                                                         monkeypatch):
+        """One pass per line of type, which is no longer one per id.
+
+        Both readers suffix the id with a running count of the ink dropped
+        before the word, so a line with a hole in it carries two ids and a
+        page with a refusal on every line carries nearly twice as many ids as
+        lines. The brush's whole-pass noise is built at that scale, so it was
+        asked for the wrong one everywhere the pool refuses anything.
+        """
+        from dataclasses import replace
+
+        png, base, _ = self.lines_page(tmp_path, n=10)
+        ws = []
+        for i, word in enumerate(base):
+            # A refusal mid-line: the words either side of the hole sit on one
+            # row of type and differ by the bump.
+            ws.append(replace(word, width=100, line=f"L{i}.{2 * i}"))
+            ws.append(replace(word, left=word.left + 100, width=100,
+                              line=f"L{i}.{2 * i + 1}"))
+        assert len({w.line for w in ws}) == 20, "the fixture has no holes"
+        assert len({render._row(w.line) for w in ws}) == 10
+
+        asked = []
+        brush = render._brush
+        monkeypatch.setattr(render, "_brush",
+                            lambda size, passes, *a, **kw: (
+                                asked.append(passes)
+                                or brush(size, passes, *a, **kw)))
+        render.erase(png, ws, [0], tmp_path / "passes.png", style="whiteout",
+                     seed=1)
+        assert asked == [10], \
+            "the brush counted ids rather than rows of type"
+
     def test_whiteout_is_mixed_from_the_page(self, tmp_path):
         png, ws = self.page(tmp_path)
         box = render.column(ws)
@@ -1726,6 +1815,50 @@ class TestTsvParsing:
         assert [w.text for w in got] == ["in", "and"], \
             "the numeral was not refused, so nothing is tested"
         assert got[0].line != got[1].line
+
+    def test_a_low_confidence_row_breaks_the_line(self):
+        """Every path that drops a row is ink Tesseract saw there.
+
+        Three of the four were unlocked: the digit refusal above had a test
+        and the confidence floor, the unparseable conf and the empty cell did
+        not, so a break written for one filter and not the others passed.
+        That is the shape of the bug it was written for.
+
+        The dropped row spells a word, so the digit refusal above lets it
+        through and the floor is what takes it. Written with a numeral there
+        the test passed with the floor's own break deleted, since the earlier
+        filter had already set the flag.
+        """
+        got = source.words_from_tsv(self.tsv(
+            ("in", 10, 99, (1, 1, 1)), ("smudge", 30, 12, (1, 1, 1)),
+            ("and", 60, 99, (1, 1, 1))))
+        assert [w.text for w in got] == ["in", "and"], \
+            "the low-confidence row survived, so nothing is tested"
+        assert got[0].line != got[1].line
+
+    def test_an_unparseable_conf_breaks_the_line(self):
+        """The one column wrapped in a try, so it drops a row in silence.
+
+        Spelled out rather than built by `tsv`, which formats a conf it is
+        given, and a word rather than a numeral for the reason above.
+        """
+        rows = (self.HEADER + "\n"
+                + "5\t1\t1\t1\t1\t1\t50\t10\t40\t12\t99\tin\n"
+                + "5\t1\t1\t1\t1\t2\t99\t10\t40\t12\tNOPE\tsmudge\n"
+                + "5\t1\t1\t1\t1\t3\t150\t10\t40\t12\t99\tand\n")
+        got = source.words_from_tsv(rows)
+        assert [w.text for w in got] == ["in", "and"]
+        assert got[0].line != got[1].line
+
+    def test_an_empty_cell_breaks_nothing(self):
+        """The one drop that is not ink. Tesseract emits a row per page,
+        block, paragraph and line with an empty text column, so breaking on
+        those would split every line of the page at its own heading."""
+        got = source.words_from_tsv(self.tsv(
+            ("in", 10, 99, (1, 1, 1)), ("", 30, -1, (1, 1, 1)),
+            ("and", 60, 99, (1, 1, 1))))
+        assert [w.text for w in got] == ["in", "and"]
+        assert got[0].line == got[1].line
 
     def test_an_unbroken_row_keeps_one_key(self):
         """The break is the refusal, not the row."""

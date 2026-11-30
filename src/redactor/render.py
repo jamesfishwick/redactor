@@ -115,6 +115,19 @@ def text_unit(words, baseline: float = BASELINE_TEXT) -> float:
     return max(0.25, median / baseline)
 
 
+def _row(line: str) -> str:
+    """The line of type a word sits on, without the break the readers add.
+
+    Both readers suffix the id with a count of the ink dropped before the
+    word, so that a run cannot span a box the pool refused. One line of type
+    therefore carries one id per hole in it, which is the right answer for
+    `_runs` and the wrong one for anything counting lines: ten rows with a
+    refusal inside each came to twenty ids, so the brush was asked for twice
+    the passes the page has lines.
+    """
+    return line.rsplit(".", 1)[0]
+
+
 def _runs(indices: list[int], words) -> list[list[int]]:
     """Group kept indices into spans that are adjacent in the source and share
     a line on the page."""
@@ -518,8 +531,20 @@ def _halo(span: list[int], words, pad: int, safety: int = SAFETY,
     it is bounded by the gap it has to stop in. Pad a run too far toward its
     neighbour and the neighbour shows -- a letter or two of a word the poem
     never kept, which reads as a mistake in the erasure rather than as a mark
-    on it. So each side is clamped independently against the nearest word that
-    could be exposed on that side.
+    on it. So each side is clamped independently against the nearest word in
+    `words` that could be exposed on that side.
+
+    In `words`, and that is a precondition rather than a detail. The clamp
+    measures boxes, so ink with no box here is ink it cannot see: a word the
+    pool refused used to reach the render only as a gap, and the pad took the
+    gap's full width and uncovered it. The caller passes the refused boxes
+    along with the kept ones (`dom.Read.obstacles`) for exactly this reason,
+    and their line ids carry a prefix no page line produces so that no run
+    can start on one.
+
+    One case is left. Two boxes that overlap before any padding have no gap
+    to share, so the clamp cannot separate them and `_spare_the_type` is what
+    keeps the type itself intact.
 
     `safety` comes off the gap before it is halved, because the boxes being
     measured are OCR's and OCR's boxes are not the ink. A box that sits a few
@@ -635,7 +660,7 @@ def _whiteout(png: Path, words, keep, dest: Path, box, pad: int, magick: str,
     # page gets a tenth of the passes rather than the whole page's worth.
     placed = [w_ for w_ in words if w_.placed]
     under = [w_ for w_ in placed if y0 <= w_.top <= y1] or placed
-    passes = max(2, len({w_.line for w_ in under}))
+    passes = max(2, len({_row(w_.line) for w_ in under}))
     line_h = max(6.0, sorted(w_.height for w_ in placed)[len(placed) // 2] * 1.4)
     streaks = _brush((w, h), passes, work / "_brush.png", magick, seed, unit)
 

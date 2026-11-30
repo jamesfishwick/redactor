@@ -59,31 +59,61 @@ EXTRACT = r"""() => {
                   'youtube.', 'youtu.be', 'linkedin.', 'whatsapp.', 'wa.me',
                   'threads.net', 'bsky.app', 'reddit.', 'pinterest.',
                   'snapchat.', 't.me/', 'mastodon', 'tumblr.'];
-  const BLOCK = 'p,li,figcaption,footer,div,h1,h2,h3,h4,h5,h6,section,article';
-  const socialRow = (el) => {
-    const block = el.closest(BLOCK);
-    if (!block) return false;
-    // The row, not whatever encloses it. `closest` climbs until something
-    // matches, so a heading or a bare run of prose resolves to the wrapper
-    // div, and a wrapper on a news page holds the share row as well as the
-    // body. Judged that way a two-platform follow row took the whole
-    // article: measured on one wrapper, 23 of 23 words came back furniture,
-    // headline included. A block holding another block is that wrapper, and
-    // the links inside it belong to one of its children.
-    if (block.querySelector(BLOCK)) return false;
+  const BLOCK = 'p,li,ul,ol,figcaption,footer,div,h1,h2,h3,h4,h5,h6,'
+              + 'section,article';
+  const WORDCH = /[\p{L}\p{N}]/u;
+  // Whether a block shows a word that is not a link's label. A share row
+  // shows none: everything in it is something to click. A sentence that
+  // happens to link to a platform shows the prose around the link.
+  const showsProse = (el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n, out = '';
+    while ((n = w.nextNode())) {
+      const link = n.parentElement && n.parentElement.closest('a');
+      if (link && el.contains(link)) continue;
+      out += n.nodeValue;
+    }
+    return WORDCH.test(out);
+  };
+  // The platforms a block links to. `own` drops the links inside its child
+  // blocks, which belong to those children rather than to it.
+  const hosts = (block, own) => {
     const hit = new Set();
     for (const a of block.querySelectorAll('a[href]')) {
+      if (own && a.parentElement.closest(BLOCK) !== block) continue;
       const h = a.getAttribute('href').toLowerCase();
       for (const s of SOCIAL) if (h.includes(s)) hit.add(s);
     }
-    return hit.size >= 2;
+    return hit;
+  };
+  const socialRow = (el) => {
+    let block = el.closest(BLOCK);
+    if (!block) return false;
+    // A block with prose of its own is judged on its own links. `closest`
+    // climbs, so a heading or a bare run of prose resolves to the wrapper
+    // div, and a wrapper on a news page holds the share row as well as the
+    // body. Counting the row's links against it took a measured 23 of 23
+    // words as furniture, headline included.
+    if (showsProse(block)) return hosts(block, true).size >= 2;
+    // Nothing here but link labels, so the row may be wider than this
+    // block. Climb while that still holds, because a row built as
+    // <ul><li><a> puts one platform in each <li> and matched nothing when
+    // the innermost block had the last word; a row of one <div> per icon
+    // escaped the same way. The climb stops at the first block showing
+    // prose, which is what keeps it inside the row.
+    while (block.parentElement) {
+      const up = block.parentElement.closest(BLOCK);
+      if (!up || showsProse(up)) break;
+      block = up;
+    }
+    return hosts(block, false).size >= 2;
   };
   const out = [];
-  // Hoisted: the allowlist and its word-character test are the same for
-  // every node on the page.
+  // Hoisted: the allowlist is the same for every node on the page. Its
+  // word-character test is WORDCH, declared above because the furniture
+  // rules use it too.
   const read = window.__redactorRead;
   const lowerRead = read ? read.toLowerCase() : '';
-  const WORDCH = /[\p{L}\p{N}]/u;
   const HEADING = new Set(['H1','H2','H3','H4','H5','H6']);
   let section = 0;
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -350,7 +380,7 @@ A third is well under every working figure and well over that one.
 """
 
 
-def _body_words(raw, allowlisted: bool = True):
+def _body_words(raw, allowlisted: bool):
     """The words to erase from, why that set was chosen, and whether it is
     vouched for.
 
@@ -376,6 +406,10 @@ def _body_words(raw, allowlisted: bool = True):
     returns nothing on an ImportError, on an extract exception, and whenever
     trafilatura finds no article, which it does on short and table-built
     pages.
+
+    So it is asked for, not defaulted. A default of True is the bug above
+    with a nicer face: a caller who omits it gets a selector-only read
+    reported as verified, and the omission is invisible at the call site.
     """
     coarse = [w for w in raw if not w["chrome"]]
     if not coarse:

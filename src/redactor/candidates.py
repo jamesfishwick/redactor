@@ -253,6 +253,19 @@ class Space:
             # for, and a default here would decide that quietly.
             if ask <= 0:
                 raise ValueError("weights need an ask to be weighed against")
+        # Refused in both directions. An ask without weights was accepted and
+        # inert, so the caller got a uniform draw reported as a weighted one,
+        # which is the failure `_draws_weighted` records from keying on the
+        # batch size.
+        #
+        # Asked beside its sibling rather than after the fields are set,
+        # because what sits between them is one CMU lookup per word over as
+        # many as MAX_WORDS of them, and a caller holding the API wrong paid
+        # for the whole page before being told.
+        elif ask:
+            raise ValueError(
+                f"ask={ask} given with no weights, so the draw would be "
+                f"uniform; pass weights too or drop the ask")
         if len(words) > self.MAX_WORDS:
             words = words[:self.MAX_WORDS]
             if weights is not None:
@@ -264,6 +277,14 @@ class Space:
         self.max_runs = max_runs
         self.syl = [syllables(x.text) for x in words]
         self.line = [getattr(x, "line", "") for x in words]
+        self.scheme = scheme
+        self.parts = parts or {}
+        # Rhyme is a constraint on the last word of a line, so the state does
+        # not grow for it: the class each line must end on is fixed before the
+        # table is built, and checked when a line completes. Enumerating one
+        # table per candidate class is what makes that affordable.
+        if scheme:
+            self.ends = [rhyme_part(w.text) for w in words]
         # Stress is checked as each word is placed rather than after a line
         # exists, which is what made metered forms expensive: fewer than one
         # draw in five hundred scanned, so sixty usable poems cost thirty
@@ -273,23 +294,6 @@ class Space:
         # already in the line, so it is also the offset into the line's
         # pattern, and a word's own stress has to match the slice starting
         # there. A word CMU does not know contributes wildcards.
-        # Rhyme is a constraint on the last word of a line, so the state does
-        # not grow for it: the class each line must end on is fixed before the
-        # table is built, and checked when a line completes. Enumerating one
-        # table per candidate class is what makes that affordable.
-        # Refused in both directions. An ask without weights was accepted
-        # and inert, so the caller got a uniform draw reported as a
-        # weighted one, which is the failure `_draws_weighted` records from
-        # keying on the batch size. Its sibling, weights without an ask, is
-        # refused in the validation block above.
-        if ask and weights is None:
-            raise ValueError(
-                f"ask={ask} given with no weights, so the draw would be "
-                f"uniform; pass weights too or drop the ask")
-        self.scheme = scheme
-        self.parts = parts or {}
-        if scheme:
-            self.ends = [rhyme_part(w.text) for w in words]
         self.pattern = tuple(meter.split("/")) if meter else None
         if self.pattern:
             self.stress = []
