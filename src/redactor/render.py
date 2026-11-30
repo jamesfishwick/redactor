@@ -32,9 +32,14 @@ import random
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
+from redactor import overlay
+
 STYLES = ("black", "whiteout")
+
+ENGINES = ("magick", "browser")
 
 GHOST_FLOOR = 0.96
 """Thinnest the fluid is allowed to get, as alpha.
@@ -531,27 +536,123 @@ def page_size(png: Path, magick: str = "magick") -> tuple[int, int]:
     return size
 
 
-def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
-             dest: Path, magick: str, seed: int | None,
-             band: tuple[int, int] | None = None,
-             ragged: bool = True
-             ) -> tuple[Path, tuple[int, int, int, int]] | None:
-    """One stroke per run of erased words, as an alpha mask.
+def _pitch(words) -> int:
+    """How far apart the lines sit, in pixels.
 
-    Grouped by run rather than by word, which is bookkeeping and not a
-    look: the pad is about a third of the type's height on each side and a
-    word space is smaller than that, so per-word marks merge into the same
-    stroke anyway. Measured, the two are indistinguishable at real
-    spacing, and a test asserting otherwise passed against both. What the
-    grouping buys is fewer rectangles to draw.
+    Taken from `_bands`-style grouping and not from the raw tops: words on
+    one line rarely agree on a top to the pixel, so a page where one word
+    per line sits a pixel low gives a median raw gap of 1, and every stroke
+    is then sized for a page with no leading at all.
 
-    Where the mark stops is visible, and that is at a kept word. Over the
-    whole column the page reads as a panel, which is what this replaced.
+    Gaps shorter than half a word are two words of one line disagreeing
+    about their top, not two lines.
 
-    Nothing outside a word's own box is painted. That is what keeps a figure,
-    a rule or a line of interface on the page: the fluid has no reason to be
-    anywhere a word was not, and in the book it goes around the pasted plates
-    rather than over them.
+    A function rather than a local, because both engines size their brush
+    from it and a copy in each is a copy that drifts.
+    """
+    placed_now = [x for x in words if x.placed]
+    tops = sorted({x.top for x in placed_now})
+    tall = (sorted(x.height for x in placed_now)[len(placed_now) // 2]
+            if placed_now else 0)
+    # Gaps shorter than half a word are two words of one line disagreeing
+    # about their top, not two lines. Counting them collapses the median to
+    # 1 on any page where one word per line sits a pixel low, and every
+    # stroke is then sized for a page with no leading at all. `_bands` is
+    # no help here: its own slack merges the whole page into one band once
+    # a jittered bottom reaches the next line's top.
+    gaps = [b - a for a, b in itertools.pairwise(tops) if b - a > tall // 2]
+    return sorted(gaps)[len(gaps) // 2] if gaps else 0
+
+
+CHROME = (
+    "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+    "chrome",
+)
+"""Basenames to try on PATH, before the places an installer puts it."""
+
+CHROME_APPS = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+    "/opt/google/chrome/chrome",
+)
+
+CHROME_FLAGS = (
+    "--headless",
+    "--disable-gpu",
+    "--hide-scrollbars",
+    # Reproducibility is pinned to a build and a raster path, so the things
+    # that would change the raster under us are nailed down here. A render
+    # at another device scale is a different image at the same seed.
+    "--force-color-profile=srgb",
+    "--force-device-scale-factor=1",
+    # The suite's socket guard cannot see a child process's sockets, so the
+    # isolation here is this flag and a file:// url rather than the guard.
+    "--disable-background-networking",
+    "--no-first-run",
+    "--no-default-browser-check",
+)
+
+
+def find_chrome(env=None) -> str:
+    """A Chrome or Chromium binary, or raise saying where it looked.
+
+    Preferred over Playwright for this one job. Rendering a local file wants
+    no automation API, and a raw binary keeps the renderer working on a
+    machine that has a browser but not the Python extra, which is every
+    machine that installed this without the browser reader.
+
+    `REDACTOR_CHROME` wins, so a caller can pin a build. Reproducibility is
+    per-build here, and a machine with two of them should be able to say
+    which one the seed refers to.
+    """
+    import os
+
+    env = os.environ if env is None else env
+    pinned = env.get("REDACTOR_CHROME")
+    if pinned:
+        if Path(pinned).exists():
+            return pinned
+        raise RuntimeError(
+            f"REDACTOR_CHROME points at {pinned!r}, which is not there")
+    for name in CHROME:
+        found = shutil.which(name)
+        if found:
+            return found
+    for path in CHROME_APPS:
+        if Path(path).exists():
+            return path
+    raise RuntimeError(
+        "no Chrome or Chromium found. Looked on PATH for "
+        f"{', '.join(CHROME)} and at {len(CHROME_APPS)} install paths. "
+        "Set REDACTOR_CHROME to the binary, or render with "
+        "engine='magick'.")
+
+
+def _drift(unit: float) -> int:
+    """How far the displacement can pull a stroke's end, in pixels.
+
+    Shared because two things are sized from it and they have to agree: the
+    pad inside each stroke box, so a frayed end still covers its own last
+    letter, and the margin around the raster, so the displacement has room
+    to pull into. Measured once as a duplicated expression, which is how
+    they would drift apart.
+    """
+    return max(3, round(unit * 3.0))
+
+
+def _stroke_boxes(words, keep: list[int], size: tuple[int, int],
+                  unit: float, seed: int | None,
+                  band: tuple[int, int] | None = None,
+                  ragged: bool = True) -> list[tuple[int, int, int, int]]:
+    """Where each stroke goes, in page coordinates, drawing nothing.
+
+    Split out of `_strokes` so a renderer that rasterises elsewhere can ask
+    for the same geometry. The two engines have to agree about where a mark
+    sits or the seed stops naming one page, and the only way to hold them to
+    that is to compute it once.
     """
     w, h = size
     kept = set(keep)
@@ -570,21 +671,10 @@ def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
     # on a top to the pixel, so a page where one word per line sits a pixel
     # low gives a median raw gap of 1 and every stroke is then sized for a
     # page with no leading at all.
-    placed_now = [x for x in words if x.placed]
-    tops = sorted({x.top for x in placed_now})
-    tall = (sorted(x.height for x in placed_now)[len(placed_now) // 2]
-            if placed_now else 0)
-    # Gaps shorter than half a word are two words of one line disagreeing
-    # about their top, not two lines. Counting them collapses the median to
-    # 1 on any page where one word per line sits a pixel low, and every
-    # stroke is then sized for a page with no leading at all. `_bands` is
-    # no help here: its own slack merges the whole page into one band once
-    # a jittered bottom reaches the next line's top.
-    gaps = [b - a for a, b in itertools.pairwise(tops) if b - a > tall // 2]
-    pitch = sorted(gaps)[len(gaps) // 2] if gaps else 0
+    pitch = _pitch(words)
 
     # Needed inside the loop, because the pad has to clear it.
-    drift = max(3, round(unit * 3.0))
+    drift = _drift(unit)
     rng = random.Random(seed)
     boxes: list[tuple[int, int, int, int]] = []
     for span in runs:
@@ -646,12 +736,40 @@ def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
         y1 = y0 + tall - 1
         boxes.append((x0, y0, x1, y1))
 
-    # Everything after this is sized to the strokes rather than to the
+    return boxes
+
+
+def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
+             dest: Path, magick: str, seed: int | None,
+             band: tuple[int, int] | None = None,
+             ragged: bool = True
+             ) -> tuple[Path, tuple[int, int, int, int]] | None:
+    """One stroke per run of erased words, as an alpha mask.
+
+    Grouped by run rather than by word, which is bookkeeping and not a
+    look: the pad is about a third of the type's height on each side and a
+    word space is smaller than that, so per-word marks merge into the same
+    stroke anyway. Measured, the two are indistinguishable at real
+    spacing, and a test asserting otherwise passed against both. What the
+    grouping buys is fewer rectangles to draw.
+
+    Where the mark stops is visible, and that is at a kept word. Over the
+    whole column the page reads as a panel, which is what this replaced.
+
+    Nothing outside a word's own box is painted. That is what keeps a figure,
+    a rule or a line of interface on the page: the fluid has no reason to be
+    anywhere a word was not, and in the book it goes around the pasted plates
+    rather than over them.
+    """
+    boxes = _stroke_boxes(words, keep, size, unit, seed, band, ragged)
+    if not boxes:
+        return None
+    w, h = size    # Everything after this is sized to the strokes rather than to the
     # capture. The brush field and the ghost blur are the expensive passes,
     # and at full page they cost about ten seconds a megapixel: measured on
     # one band of 24 lines, 4.9s on a 600px page and 49.7s on a 6000px one,
     # for identical output. A capture can be 30,000px tall.
-    pad = drift + 2
+    pad = _drift(unit) + 2
     bx0 = max(0, min(r[0] for r in boxes) - pad)
     by0 = max(0, min(r[1] for r in boxes) - pad)
     bx1 = min(w - 1, max(r[2] for r in boxes) + pad)
@@ -686,7 +804,7 @@ def _strokes(words, keep: list[int], size: tuple[int, int], unit: float,
     # Sideways far more than up and down, for the same reason: the ends of a
     # stroke are free to wander and its long edges are not.
     _run([magick, str(flat), str(noise), "-compose", "Displace",
-          "-define", f"compose:args={drift}x1",
+          "-define", f"compose:args={_drift(unit)}x1",
           "-composite", "-alpha", "off", "-colorspace", "Gray", str(dest)])
     _spare(dest, words, keep, magick, (bx0, by0))
     for leftover in (flat, noise):
@@ -793,16 +911,99 @@ def _cleanup(work: Path) -> None:
         (work / name).unlink(missing_ok=True)
 
 
+def _browser(png: Path, words, keep, dest: Path, box, magick: str,
+             seed: int | None, color: str | None, band, style: str,
+             ranges, limit: int, chrome: str | None = None,
+             timeout: int = 60) -> Path:
+    """Draw the erasure by opening a generated document in a browser.
+
+    One subprocess where the ImageMagick engine runs thirteen, and no crop
+    pass afterwards: `overlay.document` stacks the framed spans itself, so
+    what the browser screenshots is already the finished image.
+
+    Reproducibility changes shape here, and weakens. `feTurbulence` has a
+    normative PRNG in the Filter Effects spec, but the rasterisation is
+    Skia's. The ImageMagick engine promises the same page within one
+    ImageMagick build; this one promises it within one Chromium build, with
+    the flags in `CHROME_FLAGS` pinned, on one raster path. That is more
+    things varying, and the README says so.
+
+    Still shells `magick` twice, for the page size and for the background
+    sample the fluid is mixed from. Those are the last two pixel reads in
+    the renderer and moving them off it is its own step.
+    """
+    unit = text_unit(words)
+    w, h = page_size(png, magick)
+    runs = _stroke_boxes(words, keep, (w, h), unit, seed, band,
+                         ragged=(style == "whiteout"))
+    if not runs:
+        # Nothing to cover, so there is nothing for a browser to draw and
+        # the page is already the answer.
+        shutil.copyfile(png, dest)
+        return dest
+
+    kept = [(x.left, x.top, x.left + x.width - 1, x.top + x.height - 1)
+            for i, x in enumerate(words) if i in set(keep) and x.placed]
+    spans = _spans(_bands(words), ranges, round(FRAME_PAD * unit), limit)
+    if not spans:
+        spans = [(0, h)]
+    x0, _, x1, _ = box
+    left = max(0, x0)
+    shown = max(1, min(w - left, x1 - x0))
+
+    paper = page_background(png, box, magick) if color is None else None
+    fluid = color or fluid_color(paper)
+    doc = overlay.document(
+        png.name, runs, kept, style=style, fluid=fluid,
+        shadow=shadow_color(paper or (255, 255, 255)), seed=seed, unit=unit,
+        pitch=_pitch(words), spans=spans, size=(w, h), tear=TEAR,
+        floor=GHOST_FLOOR, column=(left, shown))
+    # Beside the png, because the document references it by bare name and a
+    # file:// url resolves that against the document's own directory.
+    page = png.parent / f"_overlay-{png.stem}.html"
+    page.write_text(doc, encoding="utf-8")
+
+    tall = sum(high for _, high in spans)
+    with tempfile.TemporaryDirectory(prefix="redactor-chrome-") as profile:
+        out = subprocess.run(
+            [chrome or find_chrome(), *CHROME_FLAGS,
+             f"--user-data-dir={profile}",
+             f"--window-size={shown},{tall}",
+             f"--virtual-time-budget={min(timeout, 30) * 1000}",
+             f"--screenshot={dest}", page.as_uri()],
+            capture_output=True, text=True, errors="replace",
+            timeout=timeout, check=False)
+    page.unlink(missing_ok=True)
+    if not dest.exists() or dest.stat().st_size == 0:
+        # Raising rather than copying the page through. A renderer that
+        # cannot draw has to say so: `page_size` answering (0, 0) and
+        # `_whiteout` falling back to `copyfile` are both bugs this project
+        # has already shipped, and both looked like a clean exit.
+        raise RuntimeError(
+            f"the browser drew nothing to {dest}: "
+            f"{(out.stderr or '').strip()[:400]!r}")
+    return dest
+
+
 def erase(png: Path, words, keep: list[int], dest: Path,
           magick: str = "magick", style: str = "whiteout",
-          seed: int | None = None, color: str | None = None) -> Path:
+          seed: int | None = None, color: str | None = None,
+          engine: str = "magick", chrome: str | None = None) -> Path:
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}; expected one of {STYLES}")
+    if engine not in ENGINES:
+        raise ValueError(
+            f"unknown engine {engine!r}; expected one of {ENGINES}")
     unit = text_unit(words)
     limit = page_height(png, magick)
     box = column(words, round(MARGIN * unit), page_height=limit)
     ranges = window(words, keep)
     band = covered(_bands(words), ranges, limit, unit)
+    if engine == "browser":
+        # No `_frame` after it. The document stacks the spans itself, so a
+        # crop pass here would take the window out of the window.
+        return _browser(png, words, keep, dest, box, magick, seed, color,
+                        band, style, ranges, limit, chrome)
     if style == "whiteout":
         out = _whiteout(png, words, keep, dest, box, magick, seed, color,
                         band)
