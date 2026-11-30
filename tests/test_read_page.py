@@ -49,17 +49,17 @@ def readers(monkeypatch, tmp_path):
 
 
 class TestReadPage:
-    def test_a_good_dom_read_never_reaches_ocr(self, readers, tmp_path):
+    def test_a_good_dom_read_is_taken_as_it_stands(self, readers, tmp_path):
         readers["dom"] = words(200, "d")
         got, shot = dom.read_page("u", tmp_path / "p.png", least=120)
         assert next(w.text for w in got) == "d0"
         assert shot == tmp_path / "p.png"
 
-    def test_dom_words_are_never_paired_with_the_ocr_image(self, readers,
-                                                           tmp_path):
-        # The DOM read is too thin to accept and OCR does no better, so the
-        # only way to return anything here would be DOM words against the
-        # screenshot OCR just wrote over them.
+    def test_a_thin_read_with_no_fallback_is_refused(self, readers,
+                                                     tmp_path):
+        # The DOM read is under `least` and Steel answers with nothing, so
+        # there is no second opinion to take. Returning the thin read would
+        # publish a page nobody judged worth erasing.
         readers["dom"] = words(50, "d")
         assert dom.read_page("u", tmp_path / "p.png", least=120) is None
 
@@ -609,9 +609,9 @@ class TestLegacyConnectionNamesGithub:
 
 # The wording of a real consent wall, which is what the CONSENT list exists
 # for: it holds no bot-challenge phrase, so the bare test clears it.
-WALL_TEXT = ("We and our 1,438 partners store and access personal data on "
+CONSENT_TEXT = ("We and our 1,438 partners store and access personal data on "
              "your device Manage options Accept all cookies to continue")
-WALL = WALL_TEXT.split()
+CONSENT_WORDS = CONSENT_TEXT.split()
 
 BODY_TEXT = ("Call me Ishmael some years ago never mind how long precisely")
 BODY = BODY_TEXT.split()
@@ -763,10 +763,10 @@ class TestConsentWordingOnlyCountsWhenUnverified:
     """`consent=` is the whole difference between the two word lists."""
 
     def test_a_wall_is_refused_once_the_filter_has_been_bypassed(self):
-        assert dom.is_challenge(WALL, consent=True)
+        assert dom.is_challenge(CONSENT_WORDS, consent=True)
 
     def test_the_same_wall_clears_the_bare_test(self):
-        assert not dom.is_challenge(WALL)
+        assert not dom.is_challenge(CONSENT_WORDS)
 
     def test_the_phrases_are_collocations_and_catch_prose_too(self):
         # The cost of the wider list, pinned rather than papered over: an
@@ -961,7 +961,7 @@ class TestReadReportsItsVerdict:
 
     def test_a_wall_kept_past_the_filter_is_refused(
             self, monkeypatch, tmp_path):
-        raw = raw_words(WALL, chrome=True)
+        raw = raw_words(CONSENT_WORDS, chrome=True)
         got, verdict, said = self._read(monkeypatch, tmp_path, raw)
         assert got is None
         assert verdict.refused is True
@@ -1003,7 +1003,7 @@ class TestTheTwoListsGetDifferentWindows:
         # Judged on the opening words, eighty words of site furniture ahead
         # of the wall hid every phrase in it. The measured incident was 198
         # words, so this is not a corner.
-        assert dom.is_challenge(["lorem"] * 80 + WALL, consent=True)
+        assert dom.is_challenge(["lorem"] * 80 + CONSENT_WORDS, consent=True)
 
     def test_an_interstitial_phrase_deep_in_a_body_is_not_a_refusal(self):
         # Why the narrow window stays for CHALLENGE: it holds ordinary
