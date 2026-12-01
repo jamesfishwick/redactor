@@ -135,6 +135,18 @@ EXTRACT = r"""() => {
     const outside = marked && !parent.closest('[data-redactor-article]');
     const furniture = outside || !!parent.closest(CHROME)
                       || !!parent.closest(CONTROL) || socialRow(parent);
+    // Marked here and hidden by `HIDE`, because this is where the whole
+    // rule lives. A second selector list over there agreed about CHROME
+    // and knew nothing about CONTROL or `socialRow`, so a share row and a
+    // button label kept their pixels and lost their strokes.
+    if (furniture) {
+      // The container that matched, not the text's own parent. Marking the
+      // <p> inside a cookie bar hides its words and leaves the bar's grey
+      // background standing: measured, a hidden P.blurb under a visible
+      // DIV.cookie-bar still painted a full-width band across the capture.
+      const box = parent.closest(CHROME) || parent.closest(CONTROL) || parent;
+      box.setAttribute('data-redactor-furniture', '');
+    }
     // One rect per line the node wraps onto, which is the line box the
     // layout engine used. A word's own box is its glyphs. The line box is
     // what decides where the next line starts, and telling two lines apart
@@ -172,32 +184,42 @@ EXTRACT = r"""() => {
 # Run after `EXTRACT` and before the screenshot, so every box is already
 # measured against the page as it was laid out.
 HIDE = r"""() => {
-  const CHROME = __CHROME__;
-  // `visibility`, never `display`. The boxes were measured with these
-  // elements in the flow, and taking one out of it moves every word below:
-  // the strokes would then land above the type they were cut for. Hidden
-  // this way an element keeps its space, and its space is paper.
-  const hide = (el) => el.style.setProperty('visibility', 'hidden',
-                                            'important');
-  const gone = new Set();
-  for (const el of document.querySelectorAll(CHROME)) {
-    hide(el);
-    gone.add(el);
-  }
+  // A stylesheet, not an inline style on each element, for two reasons a
+  // probe found. `visibility` inherits, but inheritance only supplies a
+  // value where the child declares none: a descendant carrying
+  // `visibility: visible` in the page's own CSS paints straight through a
+  // hidden ancestor, and `!important` on the ancestor cannot reach it,
+  // because the two are not competing on one element. The descendant
+  // selector here is what reaches it.
+  //
+  // And a `transition` declaration outranks `!important`, so furniture
+  // with `transition: all .4s` stays painted for the whole screenshot
+  // while this reports it hidden. Transitions go off first.
+  const sheet = document.createElement('style');
+  sheet.textContent =
+    '*{transition:none !important;animation:none !important}' +
+    '[data-redactor-furniture],[data-redactor-furniture] *' +
+    '{visibility:hidden !important}';
+  document.head.appendChild(sheet);
+
   const marked = document.querySelector('[data-redactor-article]');
   if (marked) {
-    // The filter drops every word outside the marked article, so the
-    // capture has to lose the same ground. An ancestor stays visible or
-    // the article goes with it, because `visibility` inherits.
+    // An ancestor of the article is furniture by `outside`, and hiding one
+    // takes the article down with it. Its own loose text survives, which
+    // is a gap, not a reason to blank the poem.
+    for (const el of document.querySelectorAll('[data-redactor-furniture]')) {
+      if (el.contains(marked)) el.removeAttribute('data-redactor-furniture');
+    }
+    // Furniture `EXTRACT` never visited, because it holds no text: rules,
+    // images, spacers, embeds.
     for (const el of document.body.querySelectorAll('*')) {
       if (el !== marked && !marked.contains(el) && !el.contains(marked)) {
-        hide(el);
-        gone.add(el);
+        el.setAttribute('data-redactor-furniture', '');
       }
     }
   }
-  return gone.size;
-}""".replace("__CHROME__", _CHROME_JS)
+  return document.querySelectorAll('[data-redactor-furniture]').length;
+}"""
 
 
 
@@ -567,17 +589,30 @@ def read(url: str, png, *, width: int = 1100, height: int = 1400,
                 # poem came from where it did.
                 head = " ".join(w["t"] for w in kept[:7])
                 log(f"read {len(kept)} words of {len(raw)}, starting \"{head}\"")
-            if body_only:
-                # The filter drops furniture from the words, and until now
-                # the capture kept it. Nothing has a box over a cookie bar,
-                # so nothing draws a stroke there and it reads through the
+            # Not on a rescued page. The rescue keeps every word when the
+            # filter matched all of them, so hiding what the filter matched
+            # hides the words the poem is made of. Measured on a page whose
+            # whole body sits in one <form>: 53 words kept, one element
+            # hidden, and a capture of 1100x800 at minima 255, which is
+            # blank paper with 53 strokes about to go on it.
+            if body_only and not rescued:
+                # The filter drops furniture from the words, and the capture
+                # used to keep it. Nothing has a box over a cookie bar, so
+                # nothing draws a stroke there and it reads through the
                 # finished erasure at full weight. Measured on one Vice
                 # article: 1430 words reported, none of them the banner,
                 # and four of its phrases legible in the render.
                 blanked = page.evaluate(HIDE)
-                if log and blanked:
+                if log:
+                    # Said even at zero. A page that still shows its banner
+                    # reports a low count, and the silent branch made that
+                    # look identical to not having run.
                     log(f"hid {blanked} elements the filter had already "
                         f"dropped, so they cannot read through the marks")
+            elif rescued and log:
+                log("every word matched the furniture filter, so nothing "
+                    "is hidden: the capture has to keep what the poem is "
+                    "made of")
             clip = _clip(countable, width)
             page.screenshot(path=str(png), full_page=True, clip=clip)
         except Exception as e:  # noqa: BLE001 - a browser fails unpredictably

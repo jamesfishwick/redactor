@@ -327,6 +327,29 @@ class TestTheStrokeThrowsItsOwnEdgeShadow:
         assert m, "no edge shadow in the fluid filter"
         return (int(m[1]), int(m[2]), float(m[3]), m[4], float(m[5]))
 
+    def test_the_tear_amplitude_is_the_renderers_own(self):
+        """Three things are sized from this number and they have to agree.
+        It lived in two files until now: `render._drift` for the stroke
+        pad and the raster margin, and a copy here for the displacement
+        scale, which is the arithmetic that decides where a stroke ends."""
+        for unit in (0.25, 1.0, 1.67, 3.0, 5.0):
+            doc = draw(unit=unit)
+            amp = int(re.search(r'<feDisplacementMap in="SourceGraphic" '
+                                r'in2="edge" scale="(\d+)"', doc).group(1))
+            assert amp == overlay.drift(unit)
+            assert amp == render._drift(unit), "the two engines disagree"
+
+    def test_small_type_still_gets_an_amplitude(self):
+        """The floor, asserted as a number rather than against the function
+        that produced it. Comparing generated markup to its own generator
+        moves both sides together: dropping `max(3, ...)` passed the test
+        above, because `overlay.drift` fell with it.
+
+        At `text_unit`'s minimum of 0.25 the raw product is 1, and a tear
+        of one pixel does not reach past a word's own last letter."""
+        assert overlay.drift(0.25) == 3
+        assert round(0.25 * 3.0) == 1, "premise: the floor is doing the work"
+
     def test_the_shadow_falls_behind_the_fluid(self):
         dx, dy, _sd, colour, alpha = self.shadow()
         assert (dx, dy) == (1, 1)
@@ -380,6 +403,65 @@ class TestTheStrokeThrowsItsOwnEdgeShadow:
 
     def test_black_throws_no_shadow(self):
         assert "feDropShadow" not in draw(style="black")
+
+
+class TestTheColumnCropsWhatIsShown:
+    """`render._frame` crops the magick render to the text column. The
+    browser engine has no crop pass, so the document does it by moving the
+    `viewBox` instead, and the marks stay in page coordinates.
+
+    Every other test here runs with `column=None`, so without these the
+    parameter could be ignored outright and the suite would not notice.
+    """
+
+    COL = (120, 300)
+
+    def test_the_viewbox_moves_to_the_column(self):
+        for (top, tall), svg in zip(SPANS, spans_of(draw(column=self.COL)),
+                                    strict=True):
+            assert svg.get("viewBox") == f"120 {top} 300 {tall}"
+            assert svg.get("width") == "300"
+            assert svg.get("height") == str(tall)
+
+    def test_a_mark_keeps_its_page_coordinates(self):
+        """The crop moves the window, never the marks. A run drawn at a
+        shifted x would land off the word it was measured on."""
+        full = rects(painted(spans_of(draw())[0]))
+        cropped = rects(painted(spans_of(draw(column=self.COL))[0]))
+        assert full == cropped
+
+    def test_the_page_image_is_not_moved_with_the_window(self):
+        """The `<image>` sits at the page origin. Drawing it at the column
+        offset applies the shift twice and slides the type under the
+        marks."""
+        svg = spans_of(draw(column=self.COL))[0]
+        img = svg.find(f".//{SVG}image")
+        assert (img.get("x"), img.get("y")) == ("0", "0")
+        assert img.get("width") == str(SIZE[0])
+
+    def test_the_masks_cover_the_column_and_not_the_page(self):
+        svg = spans_of(draw(column=self.COL))[0]
+        for which in ("strokes-0", "spare-0"):
+            mask = svg.find(f".//{SVG}mask[@id='{which}']")
+            assert (mask.get("x"), mask.get("width")) == ("120", "300")
+
+    def test_the_filter_region_follows_the_column(self):
+        doc = draw(column=self.COL, tear=16)
+        found = re.findall(
+            r'filterUnits="userSpaceOnUse" x="(-?\d+)" y="-?\d+" '
+            r'width="(\d+)"', doc)
+        assert found, "no filter regions in the document"
+        assert all(x == "104" and w == "332" for x, w in found), found
+
+    def test_a_column_with_no_width_is_refused(self):
+        with pytest.raises(ValueError, match="column"):
+            draw(column=(10, 0))
+
+    def test_no_column_shows_the_whole_page(self):
+        """The default has to stay what every other test here assumes."""
+        svg = spans_of(draw())[0]
+        assert svg.get("width") == str(SIZE[0])
+        assert svg.get("viewBox").startswith("0 ")
 
 
 class TestTheGhostIsMaskedToTheStrokes:
