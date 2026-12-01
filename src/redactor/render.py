@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import colorsys
 import itertools
+import os
 import random
 import re
 import shutil
@@ -608,15 +609,27 @@ def find_chrome(env=None) -> str:
     per-build here, and a machine with two of them should be able to say
     which one the seed refers to.
     """
-    import os
-
     env = os.environ if env is None else env
     pinned = env.get("REDACTOR_CHROME")
     if pinned:
-        if Path(pinned).exists():
-            return pinned
-        raise RuntimeError(
-            f"REDACTOR_CHROME points at {pinned!r}, which is not there")
+        spot = Path(pinned)
+        if not spot.exists():
+            raise RuntimeError(
+                f"REDACTOR_CHROME points at {pinned!r}, which is not there")
+        if not spot.is_file():
+            # A drag-and-drop or a shell completion gives you the bundle
+            # directory, which exists and is not runnable. `subprocess`
+            # then raises PermissionError, which reads as a permissions
+            # problem rather than as the wrong path.
+            raise RuntimeError(
+                f"REDACTOR_CHROME points at {pinned!r}, which is a "
+                f"directory. On macOS the binary is inside the bundle, "
+                f"under Contents/MacOS.")
+        if not os.access(spot, os.X_OK):
+            raise RuntimeError(
+                f"REDACTOR_CHROME points at {pinned!r}, which is not "
+                f"executable")
+        return pinned
     for name in CHROME:
         found = shutil.which(name)
         if found:
@@ -1028,7 +1041,8 @@ def _browser(png: Path, words, keep, dest: Path, box, magick: str,
 def erase(png: Path, words, keep: list[int], dest: Path,
           magick: str = "magick", style: str = "whiteout",
           seed: int | None = None, color: str | None = None,
-          engine: str = "magick", chrome: str | None = None) -> Path:
+          engine: str = "magick", chrome: str | None = None,
+          timeout: int = 60) -> Path:
     if style not in STYLES:
         raise ValueError(f"unknown style {style!r}; expected one of {STYLES}")
     if engine not in ENGINES:
@@ -1043,7 +1057,7 @@ def erase(png: Path, words, keep: list[int], dest: Path,
         # No `_frame` after it. The document stacks the spans itself, so a
         # crop pass here would take the window out of the window.
         return _browser(png, words, keep, dest, box, magick, seed, color,
-                        band, style, ranges, limit, chrome)
+                        band, style, ranges, limit, chrome, timeout)
     if style == "whiteout":
         out = _whiteout(png, words, keep, dest, box, magick, seed, color,
                         band)

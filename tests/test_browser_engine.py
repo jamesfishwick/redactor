@@ -189,3 +189,53 @@ class TestTheOutputPathNeedNotBeAbsolute:
         # marks would draw over nothing and the render would look clean.
         assert f'xlink:href="{png.resolve().as_uri()}"' in seen["doc"]
         assert f'xlink:href="{png.name}"' not in seen["doc"]
+
+
+class TestTheBrowserIsToldWhatItNeeds:
+    """Nothing asserted the argv, so a flag could be dropped or spelled in
+    a way a real Chrome rejects and the suite would stay green."""
+
+    def argv(self, page, tmp_path, monkeypatch, **kw):
+        seen = sized(monkeypatch, 600, 400)
+        erase(page, tmp_path / "out.png", **kw)
+        return seen["argv"]
+
+    def test_every_pinned_flag_is_passed(self, page, tmp_path, monkeypatch):
+        got = self.argv(page, tmp_path, monkeypatch)
+        missing = [f for f in render.CHROME_FLAGS if f not in got]
+        assert not missing, missing
+
+    def test_the_screenshot_flag_is_one_argument(self, page, tmp_path,
+                                                 monkeypatch):
+        """Split into two entries Chrome treats the path as a url to open
+        and writes no screenshot, while exiting 0."""
+        got = self.argv(page, tmp_path, monkeypatch)
+        joined = [a for a in got if a.startswith("--screenshot=")]
+        assert len(joined) == 1
+        assert "--screenshot" not in got, "the bare flag means it was split"
+
+    def test_the_window_is_the_size_of_the_image(self, page, tmp_path,
+                                                 monkeypatch):
+        got = self.argv(page, tmp_path, monkeypatch)
+        flag = next(a for a in got if a.startswith("--window-size="))
+        w, h = (int(n) for n in flag.removeprefix("--window-size=").split(","))
+        assert (w, h) == render.page_size(tmp_path / "out.png")
+
+    def test_the_device_scale_is_pinned_to_one(self, page, tmp_path,
+                                               monkeypatch):
+        """A render at another scale is a different image at the same
+        seed, and the size check downstream is what would notice."""
+        assert "--force-device-scale-factor=1" in self.argv(
+            page, tmp_path, monkeypatch)
+
+    def test_the_caller_can_set_the_timeout(self, page, tmp_path,
+                                            monkeypatch):
+        """`erase` passed thirteen positional arguments and never this
+        one, so `min(timeout, 30)` was a constant expression."""
+        got = self.argv(page, tmp_path, monkeypatch, timeout=5)
+        assert "--virtual-time-budget=5000" in got
+
+    def test_the_budget_never_outruns_the_wall_clock(self, page, tmp_path,
+                                                     monkeypatch):
+        got = self.argv(page, tmp_path, monkeypatch, timeout=600)
+        assert "--virtual-time-budget=30000" in got

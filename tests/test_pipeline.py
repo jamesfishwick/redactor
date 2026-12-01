@@ -923,7 +923,24 @@ class TestFindChrome:
     def test_a_pinned_binary_wins(self, tmp_path):
         exe = tmp_path / "chrome"
         exe.write_text("")
+        exe.chmod(0o755)
         assert render.find_chrome({"REDACTOR_CHROME": str(exe)}) == str(exe)
+
+    def test_a_pin_that_cannot_run_is_refused(self, tmp_path):
+        """A path that exists is not a browser. The dangerous shape is one
+        that runs and is not Chrome, which exits 0 and writes nothing."""
+        plain = tmp_path / "notes.txt"
+        plain.write_text("")
+        with pytest.raises(RuntimeError, match="not executable"):
+            render.find_chrome({"REDACTOR_CHROME": str(plain)})
+
+    def test_a_pinned_app_bundle_says_where_the_binary_is(self, tmp_path):
+        """What a drag-and-drop or a shell completion hands you on macOS.
+        It exists, and `subprocess` answers with a permissions error."""
+        bundle = tmp_path / "Google Chrome.app"
+        bundle.mkdir()
+        with pytest.raises(RuntimeError, match="Contents/MacOS"):
+            render.find_chrome({"REDACTOR_CHROME": str(bundle)})
 
     def test_a_pinned_binary_that_is_not_there_says_so(self, tmp_path):
         """Falling through to a found browser would render with a build the
