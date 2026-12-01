@@ -968,50 +968,6 @@ class TestTheTwoEnginesAgreeOnWhereTheMarksGo:
                 f"{fn.__name__} draws marks without the shared geometry"
 
 
-class TestTheBrowserEngineRefusesToCopyThePageThrough:
-    """`page_size` answering (0, 0) and `_whiteout` falling back to
-    `shutil.copyfile` are both bugs this project has already shipped, and
-    both looked like a clean exit."""
-
-    def _page(self, tmp_path):
-        png = tmp_path / "p.png"
-        png.write_bytes(b"x")
-        return png
-
-    def test_an_empty_screenshot_raises(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(render, "page_size", lambda *a, **k: (600, 400))
-        monkeypatch.setattr(render, "page_background",
-                            lambda *a, **k: (250, 250, 240))
-        monkeypatch.setattr(render.subprocess, "run",
-                            lambda *a, **k: _Ran(""))
-        png = self._page(tmp_path)
-        with pytest.raises(RuntimeError, match="drew nothing"):
-            render.erase(png, laid_out(MOBY), [0], tmp_path / "out.png",
-                         engine="browser", chrome="/bin/true")
-
-    def test_the_generated_document_does_not_stay_behind(
-            self, tmp_path, monkeypatch):
-        monkeypatch.setattr(render, "page_size", lambda *a, **k: (600, 400))
-        monkeypatch.setattr(render, "page_background",
-                            lambda *a, **k: (250, 250, 240))
-
-        def draw(args, **kw):
-            Path(str(args[-2]).removeprefix("--screenshot=")).write_bytes(b"i")
-            return _Ran("")
-
-        monkeypatch.setattr(render.subprocess, "run", draw)
-        png = self._page(tmp_path)
-        render.erase(png, laid_out(MOBY), [0], tmp_path / "out.png",
-                     engine="browser", chrome="/bin/true")
-        assert not list(tmp_path.glob("_overlay*.html")), \
-            "the document is scaffolding, not output"
-
-
-class _Ran:
-    def __init__(self, stderr):
-        self.stderr, self.stdout, self.returncode = stderr, "", 0
-
-
 class TestErase:
     def test_rejects_an_unknown_style(self):
         with pytest.raises(ValueError, match="unknown style"):

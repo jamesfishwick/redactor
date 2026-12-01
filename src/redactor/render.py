@@ -939,10 +939,15 @@ def _browser(png: Path, words, keep, dest: Path, box, magick: str,
     runs = _stroke_boxes(words, keep, (w, h), unit, seed, band,
                          ragged=(style == "whiteout"))
     if not runs:
-        # Nothing to cover, so there is nothing for a browser to draw and
-        # the page is already the answer.
-        shutil.copyfile(png, dest)
-        return dest
+        # `_whiteout` copies the page through here, and this engine's own
+        # check below calls that a bug the project has shipped. An empty
+        # box list has several causes, and "the poem is the whole page" is
+        # only one of them: a reader that placed the kept words and missed
+        # the rest reaches this too, and publishing the untouched capture
+        # is the worst of the answers.
+        raise RuntimeError(
+            f"no stroke boxes for {len(words)} words with {len(keep)} kept, "
+            f"so there is nothing to draw")
 
     kept = [(x.left, x.top, x.left + x.width - 1, x.top + x.height - 1)
             for i, x in enumerate(words) if i in set(keep) and x.placed]
@@ -953,37 +958,70 @@ def _browser(png: Path, words, keep, dest: Path, box, magick: str,
     left = max(0, x0)
     shown = max(1, min(w - left, x1 - x0))
 
-    paper = page_background(png, box, magick) if color is None else None
-    fluid = color or fluid_color(paper)
+    # Sampled whatever the fluid is, because the shadow falls on paper and
+    # `--fluid` only says what the stroke is mixed from. Skipping the
+    # sample left `shadow_color` reading pure white, which on a dark page
+    # is a halo lighter than both the paper and the fluid, the inversion
+    # `fluid_color` spends a paragraph refusing.
+    paper = page_background(png, box, magick)
     doc = overlay.document(
-        png.name, runs, kept, style=style, fluid=fluid,
-        shadow=shadow_color(paper or (255, 255, 255)), seed=seed, unit=unit,
+        png.name, runs, kept, style=style, fluid=color or fluid_color(paper),
+        shadow=shadow_color(paper), seed=seed, unit=unit,
         pitch=_pitch(words), spans=spans, size=(w, h), tear=TEAR,
         floor=GHOST_FLOOR, column=(left, shown))
-    # Beside the png, because the document references it by bare name and a
-    # file:// url resolves that against the document's own directory.
-    page = png.parent / f"_overlay-{png.stem}.html"
-    page.write_text(doc, encoding="utf-8")
 
     tall = sum(high for _, high in spans)
-    with tempfile.TemporaryDirectory(prefix="redactor-chrome-") as profile:
-        out = subprocess.run(
-            [chrome or find_chrome(), *CHROME_FLAGS,
-             f"--user-data-dir={profile}",
-             f"--window-size={shown},{tall}",
-             f"--virtual-time-budget={min(timeout, 30) * 1000}",
-             f"--screenshot={dest}", page.as_uri()],
-            capture_output=True, text=True, errors="replace",
-            timeout=timeout, check=False)
-    page.unlink(missing_ok=True)
+    # The destination goes first. `dest.exists()` afterwards asks whether a
+    # file is there, never whether this run wrote it, and both callers
+    # write to one fixed path, so the previous run's image is always
+    # sitting at it. Chrome exits 0 on a missing `file://` url, so the
+    # likeliest failure republished yesterday's picture.
+    dest.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="redactor-chrome-",
+                                     ignore_cleanup_errors=True) as work:
+        # Inside the scratch directory, not beside the png. A fixed name in
+        # a shared output directory is two concurrent runs overwriting each
+        # other's geometry, and the png is reached by an absolute url now
+        # rather than by sitting next to the document.
+        page = Path(work) / "overlay.html"
+        page.write_text(doc.replace(f'xlink:href="{png.name}"',
+                                    f'xlink:href="{png.resolve().as_uri()}"'),
+                        encoding="utf-8")
+        try:
+            out = subprocess.run(
+                [chrome or find_chrome(), *CHROME_FLAGS,
+                 f"--user-data-dir={work}/profile",
+                 f"--window-size={shown},{tall}",
+                 f"--virtual-time-budget={min(timeout, 30) * 1000}",
+                 f"--screenshot={dest}", page.as_uri()],
+                capture_output=True, text=True, errors="replace",
+                timeout=timeout, check=False)
+        except BaseException:
+            # A timeout leaves a part-written png exactly where the
+            # publisher looks, and the next run's existence check blesses
+            # it. Nothing half-drawn survives this function.
+            dest.unlink(missing_ok=True)
+            raise
+    # Raising rather than copying the page through. A renderer that cannot
+    # draw has to say so: `page_size` answering (0, 0) and `_whiteout`
+    # falling back to `copyfile` are both bugs this project has already
+    # shipped, and both looked like a clean exit.
+    if out.returncode != 0:
+        raise RuntimeError(
+            f"the browser exited {out.returncode}: "
+            f"{(out.stderr or '').strip()[:400]!r}")
     if not dest.exists() or dest.stat().st_size == 0:
-        # Raising rather than copying the page through. A renderer that
-        # cannot draw has to say so: `page_size` answering (0, 0) and
-        # `_whiteout` falling back to `copyfile` are both bugs this project
-        # has already shipped, and both looked like a clean exit.
         raise RuntimeError(
             f"the browser drew nothing to {dest}: "
             f"{(out.stderr or '').strip()[:400]!r}")
+    drawn = page_size(dest, magick)
+    if drawn != (shown, tall):
+        # An unknown flag is ignored silently, so a renamed
+        # `--force-device-scale-factor` is indistinguishable from one that
+        # was honoured until the size is read back.
+        raise RuntimeError(
+            f"the browser drew {drawn[0]}x{drawn[1]} where {shown}x{tall} "
+            f"was asked for")
     return dest
 
 
