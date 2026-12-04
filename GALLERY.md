@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-04-071030
+
+```
+spun up a movement, formalism, to
+rid “They know something works like Newton knew
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-04-071030/erasure.png)
+
+couplet, from <http://archive.today/mpUut>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-04-071030)
+
+---
+
 ## 2026-12-03-094853
 
 ```
