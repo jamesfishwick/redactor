@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-04-163935
+
+```
+thought of myself as
+someone who apprenticeships
+or shorter formal
+academic life will be
+given solid foundations
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-04-163935/erasure.png)
+
+tanka, from <https://substack.nomoremarking.com/p/what-is-going-on-in-education-in>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-04-163935)
+
+---
+
 ## 2026-12-04-071030
 
 ```
