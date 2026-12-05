@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-05-003549
+
+```
+month and
+played over the
+store PA all day. Plays a
+random tape from a random spot.
+Just like
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-05-003549/erasure.png)
+
+cinquain, from <https://www.attentionshoppers.net/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-05-003549)
+
+---
+
 ## 2026-12-04-163935
 
 ```
