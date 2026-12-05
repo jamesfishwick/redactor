@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-05-195130
+
+```
+and paramilitary handbooks for
+rest would make their way to the Baltic shore.
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-05-195130/erasure.png)
+
+couplet, from <https://www.lawfaremedia.org/article/a-pipe-dream-come-true>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-05-195130)
+
+---
+
 ## 2026-12-05-101107
 
 ```
