@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-05-101107
+
+```
+despised De Backer, who was nearly two
+decades here,” he said. “You know why, don’t you?”
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-05-101107/erasure.png)
+
+couplet, from <https://magazine.atavist.com/2026/the-rise-and-fall-of-a-supercop-belgium-cocaine>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-05-101107)
+
+---
+
 ## 2026-12-05-003549
 
 ```
