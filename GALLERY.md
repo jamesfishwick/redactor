@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-06-095433
+
+```
+join countless others lived by people I
+do end up cataloguing it, and why
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-06-095433/erasure.png)
+
+couplet, from <https://www.newyorker.com/magazine/2026/11/16/john-berger-a-life-tom-overton-book-review>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-06-095433)
+
+---
+
 ## 2026-12-06-012751
 
 ```
