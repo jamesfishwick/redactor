@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-07-105822
+
+```
+"The saddest news today from his wife Sue,
+that music had become a sideline to
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-07-105822/erasure.png)
+
+couplet, from <https://www.bbc.com/news/articles/cqrmg8m28gd2o>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-07-105822)
+
+---
+
 ## 2026-12-07-014637
 
 ```
