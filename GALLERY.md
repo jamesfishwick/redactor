@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-09-141309
+
+```
+digits
+of pi after
+they were calculated.
+you more likely to die on your
+birthday?
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-09-141309/erasure.png)
+
+cinquain, from <https://pudding.cool/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-09-141309)
+
+---
+
 ## 2026-12-09-003319
 
 ```
