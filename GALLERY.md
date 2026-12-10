@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-10-060645
+
+```
+Harryhausen sent
+sword-fighting through York City
+high society.
+Director Martin Scorsese
+conducted research using
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-10-060645/erasure.png)
+
+tanka, from <https://blogs.loc.gov/now-see-hear/2026/12/announcing-the-2026-national-film-registry/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-10-060645)
+
+---
+
 ## 2026-12-09-141309
 
 ```
