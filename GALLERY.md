@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-11-010621
+
+```
+yourself, you didn’t have to change who you
+were taking people’s land and trying to
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-11-010621/erasure.png)
+
+couplet, from <https://www.theguardian.com/world/2026/apr/07/molly-crabapple-new-book-jewish-socialism>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-11-010621)
+
+---
+
 ## 2026-12-10-060645
 
 ```
