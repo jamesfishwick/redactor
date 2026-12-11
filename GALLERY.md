@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-11-173500
+
+```
+because you ran out of When it comes to
+convenience, we risk falling into two
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-11-173500/erasure.png)
+
+couplet, from <https://www.intouchuk.org/read/articles/in-praise-of-friction>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-11-173500)
+
+---
+
 ## 2026-12-11-010621
 
 ```
