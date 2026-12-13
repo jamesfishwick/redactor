@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-13-153037
+
+```
+no prophet. He was just the first
+kid I knew who read to
+skirt the blame for this episode.
+I’ll leave it to those who
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-13-153037/erasure.png)
+
+quatrain, from <https://dissentmagazine.org/article/indie-music-pitchfork-memoir-review/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-13-153037)
+
+---
+
 ## 2026-12-13-014933
 
 ```
