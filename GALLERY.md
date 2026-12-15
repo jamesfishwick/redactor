@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-15-042658
+
+```
+said to be necessary to
+reduce the numbers of
+the station and hotel were used
+to help fill in the Queen's
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-15-042658/erasure.png)
+
+ballad, from <https://en.wikipedia.org/wiki/St_Enoch_railway_station>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-15-042658)
+
+---
+
 ## 2026-12-14-060428
 
 ```
