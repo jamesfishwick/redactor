@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-16-220242
+
+```
+to quit and stop enlisting. And
+this may seem harsh, but threats
+that canceled part of his book tour
+and also sounds off on
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-16-220242/erasure.png)
+
+ballad, from <https://zeteo.com/p/us-air-force-officer-objects-over>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-16-220242)
+
+---
+
 ## 2026-12-16-130811
 
 ```
