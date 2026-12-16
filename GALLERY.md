@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-16-015541
+
+```
+How does one part speak to the other? Why
+or central Alabama in spring. I
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-16-015541/erasure.png)
+
+couplet, from <https://alabamawriterscooperative.org/news/2019/3/22/birmingham-poet-jessica-smith-talks-about-her-new-collection-how-to-know-the-flowers>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-16-015541)
+
+---
+
 ## 2026-12-15-042658
 
 ```
