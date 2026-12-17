@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-17-042849
+
+```
+he met the devil and sold his soul to
+Tap Wrong About the Drummer Curse? A New
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-17-042849/erasure.png)
+
+couplet, from <https://www.cnet.com/culture/entertainment/was-spinal-tap-wrong-about-the-drummer-curse-a-new-study-has-the-answer/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-17-042849)
+
+---
+
 ## 2026-12-16-220242
 
 ```
