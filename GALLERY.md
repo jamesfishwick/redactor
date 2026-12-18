@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-18-172030
+
+```
+had more appreciation for
+the fun stuff that helps you
+live each day a look and share your
+ideas with me too.”
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-18-172030/erasure.png)
+
+quatrain, from <https://www.theguardian.com/tv-and-radio/2026/dec/08/lauren-laverne-steps-down-desert-island-discs>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-18-172030)
+
+---
+
 ## 2026-12-18-102112
 
 ```
