@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-18-213314
+
+```
+in the Affairs of Love with Men
+of too refined a of
+him that he is ashamed of than
+one who has rescued him
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-18-213314/erasure.png)
+
+ballad, from <https://www.google.com/books/edition/The_Spectator/CX_5tOasjU4C?hl=en&gbpv=1&pg=PA283&printsec=frontcover>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-18-213314)
+
+---
+
 ## 2026-12-18-172030
 
 ```
