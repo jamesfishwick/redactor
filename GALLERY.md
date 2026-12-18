@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-18-034705
+
+```
+“As soon as people find out what I do,
+they want me to So what is it like to
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-18-034705/erasure.png)
+
+couplet, from <https://atlasobscura.com/articles/the-stanford-doctor-s-attempt-to-build-a-bank-for-dreams>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-18-034705)
+
+---
+
 ## 2026-12-17-232316
 
 ```
