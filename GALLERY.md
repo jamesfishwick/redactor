@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-19-010552
+
+```
+sometimes unconscious during sleep? Why do
+some people database continues to
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-19-010552/erasure.png)
+
+couplet, from <https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12350935/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-19-010552)
+
+---
+
 ## 2026-12-18-213314
 
 ```
