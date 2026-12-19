@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-19-180505
+
+```
+diamond-studded styles.
+Styles include name necklaces,
+initial pendants
+birthstone Brad Batory.
+"Lucire Fashion: Making
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-19-180505/erasure.png)
+
+tanka, from <https://en.wikipedia.org/wiki/Nicky_Hilton>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-19-180505)
+
+---
+
 ## 2026-12-19-134903
 
 ```
