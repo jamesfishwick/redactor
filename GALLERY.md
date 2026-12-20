@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-20-095603
+
+```
+The boos that followed were loud and
+sustained, and some in the
+know, who could beat that ticket? I
+don’t think that ticket would
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-20-095603/erasure.png)
+
+ballad, from <https://www.independent.co.uk/news/world/americas/us-politics/vance-turning-point-speech-crowd-reaction-b3105776.html>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-20-095603)
+
+---
+
 ## 2026-12-20-032542
 
 ```
