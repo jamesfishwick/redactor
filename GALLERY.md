@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-20-032542
+
+```
+Get your news from a source that’s not
+owned and controlled by As
+the New York Times reported “Their
+appearance on the screens
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-20-032542/erasure.png)
+
+ballad, from <https://www.motherjones.com/politics/2026/02/jd-vance-booed-winter-olympics-protests/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-20-032542)
+
+---
+
 ## 2026-12-19-224630
 
 ```
