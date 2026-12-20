@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-20-230320
+
+```
+that “those who are unused to the
+sport are afraid to take
+tradition which has managed to
+survive to modern times,
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-20-230320/erasure.png)
+
+ballad, from <https://scolarcardiff.wordpress.com/2026/12/14/playing-with-fire-on-christmas-eve-the-daring-victorian-game-of-snap-dragon/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-20-230320)
+
+---
+
 ## 2026-12-20-194930
 
 ```
