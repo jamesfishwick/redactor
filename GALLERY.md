@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-21-204838
+
+```
+Lance Henriksen Rich
+Polk/Getty Images for
+IMDb REPORTER is
+a registered trademark of
+The Hollywood Reporter,
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-21-204838/erasure.png)
+
+tanka, from <https://www.hollywoodreporter.com/movies/movie-news/lance-henriksen-dead-aliens-millennium-1236781165/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-21-204838)
+
+---
+
 ## 2026-12-21-113129
 
 ```
