@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-22-030522
+
+```
+as to why the attackers would
+need to wait for a key
+to access the were being used
+without their knowledge, we
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-22-030522/erasure.png)
+
+quatrain, from <https://www.hewa.is/articles/2026/12/21/chinese-cyber-espionage-operation-targeted-us-journalists.html>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-22-030522)
+
+---
+
 ## 2026-12-21-204838
 
 ```
