@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-22-184317
+
+```
+Li Auto Inc., an
+early EV success story,
+slipped back into top
+exporter among Chinese
+automakers, shipped nearly
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-22-184317/erasure.png)
+
+tanka, from <https://www.caixinglobal.com/2026-04-15/chinese-automakers-report-shrinking-profits-for-2025-amid-brutal-price-war-102434087.html>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-22-184317)
+
+---
+
 ## 2026-12-22-110015
 
 ```
