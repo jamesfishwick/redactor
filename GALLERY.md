@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-23-170155
+
+```
+Like other young men at the time,
+he was required to
+join culture he was raised in, the
+connection to Japan
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-23-170155/erasure.png)
+
+ballad, from <https://www.jcccw.org/nnm-roger-shimomura-bio>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-23-170155)
+
+---
+
 ## 2026-12-23-082212
 
 ```
