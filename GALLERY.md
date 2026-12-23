@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-23-001407
+
+```
+flat colors, borrowed from pop art
+and comic books, belie
+frustration level. I feel like
+I've done as much as I
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-23-001407/erasure.png)
+
+quatrain, from <https://www.arts.gov/stories/blog/2017/art-talk-roger-shimomura>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-23-001407)
+
+---
+
 ## 2026-12-22-184317
 
 ```
