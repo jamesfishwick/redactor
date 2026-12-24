@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-24-194916
+
+```
+other researchers
+as a volunteer, often
+putting aside his
+own country." Mr. Skordas
+spent his retirement years
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-24-194916/erasure.png)
+
+tanka, from <https://earlysettlers.msa.maryland.gov/About>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-24-194916)
+
+---
+
 ## 2026-12-24-130910
 
 ```
