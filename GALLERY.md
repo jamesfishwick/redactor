@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-24-235835
+
+```
+The Notre Dame Glee
+Club, Lo, How a Rose E’er
+Blooming closed the book
+Sufjan Stevens, O Come O
+Come Emmanuel muted
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-24-235835/erasure.png)
+
+tanka, from <https://marchxness.com/schedule>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-24-235835)
+
+---
+
 ## 2026-12-24-194916
 
 ```
