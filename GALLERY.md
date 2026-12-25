@@ -4,6 +4,20 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-25-042428
+
+```
+SIMILAR ITEMS
+(based on metadata) by
+cherish or perish
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-25-042428/erasure.png)
+
+haiku, from <https://archive.org/details/gremlins-the-rough-cut-v-3.3.2-1>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-25-042428)
+
+---
+
 ## 2026-12-24-235835
 
 ```
