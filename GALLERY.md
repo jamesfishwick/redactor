@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-26-042535
+
+```
+one or two episodes, then moved
+on. Other amateur
+mechanics Marty and MOOG will
+sometimes enlist the help
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-26-042535/erasure.png)
+
+ballad, from <https://en.wikipedia.org/wiki/Mighty_Car_Mods>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-26-042535)
+
+---
+
 ## 2026-12-25-234258
 
 ```
