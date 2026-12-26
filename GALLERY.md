@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-26-232503
+
+```
+hunt, it does not exist on the
+same plane as that of war.
+the heart of winter, like the death
+of plants that slumber or
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-26-232503/erasure.png)
+
+quatrain, from <https://rimepodcast.com/episodes/hunting-the-wren>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-26-232503)
+
+---
+
 ## 2026-12-26-183952
 
 ```
