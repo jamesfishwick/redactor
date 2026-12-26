@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-26-183952
+
+```
+I started pulling it out and then there
+were spaces, so I planted Park so rare."
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-26-183952/erasure.png)
+
+couplet, from <https://www.abc.net.au/news/2026-12-26/rare-littoral-rainforest-restored-at-stanwell-park/106812742>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-26-183952)
+
+---
+
 ## 2026-12-26-122413
 
 ```
