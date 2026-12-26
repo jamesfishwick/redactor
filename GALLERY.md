@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-26-122413
+
+```
+of humor. The way he saw it, if I
+was that right here I’m taking the words my
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-26-122413/erasure.png)
+
+couplet, from <https://www.newyorker.com/culture/postscript/remembering-chris-adrian-the-novelist-and-doctor>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-26-122413)
+
+---
+
 ## 2026-12-26-042535
 
 ```
