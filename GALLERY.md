@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-27-215105
+
+```
+Command, the Cartridge Case is the
+large brass tube which held the
+construction. It just goes to show
+that there is never a
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-27-215105/erasure.png)
+
+ballad, from <https://uncommonwealth.lva.virginia.gov/blog/2026/12/21/stories-from-storage-hazards-in-the-collection/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-27-215105)
+
+---
+
 ## 2026-12-27-174639
 
 ```
