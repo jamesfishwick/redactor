@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-27-040208
+
+```
+you doing this on Christmas Day if you
+come on my side in the with people who
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-27-040208/erasure.png)
+
+couplet, from <https://www.theguardian.com/lifeandstyle/2026/dec/24/should-rector-wife-move-christmas-day-services-to-fit-round-meals>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-27-040208)
+
+---
+
 ## 2026-12-26-232503
 
 ```
