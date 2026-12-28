@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-28-091951
+
+```
+We work together
+for the fair treatment of all
+people, including
+direction, and impact. In
+a short period and with
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-28-091951/erasure.png)
+
+tanka, from <https://floridaimmigrant.org/about-flic/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-28-091951)
+
+---
+
 ## 2026-12-28-015738
 
 ```
