@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-28-203753
+
+```
+If you find a set here, I want
+you to be able to
+go straight If you can fill in a
+gap, please send us what you
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-28-203753/erasure.png)
+
+quatrain, from <https://ukpirateradio.co.uk/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-28-203753)
+
+---
+
 ## 2026-12-28-091951
 
 ```
