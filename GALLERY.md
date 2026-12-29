@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-29-040922
+
+```
+his house about to be destroyed
+by a construction crew
+before the fleet destroys the Earth
+to make way for a new
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-29-040922/erasure.png)
+
+quatrain, from <https://en.wikipedia.org/wiki/The_Hitchhiker%27s_Guide_to_the_Galaxy_(video_game)>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-29-040922)
+
+---
+
 ## 2026-12-28-203753
 
 ```
