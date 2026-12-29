@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-29-143015
+
+```
+for nearly my entire life,
+and I had never heard
+or smelled one scientific quest:
+Why had I never heard
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-29-143015/erasure.png)
+
+ballad, from <https://web.archive.org/web/20261124194828/https://www.scientificamerican.com/article/do-cats-fart-an-investigation-into-the-mysteries-of-feline-flatulence/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-29-143015)
+
+---
+
 ## 2026-12-29-040922
 
 ```
