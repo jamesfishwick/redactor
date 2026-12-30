@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-30-233446
+
+```
+administrator. So what he sees when
+the fairy host appears is young child, then
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-30-233446/erasure.png)
+
+couplet, from <https://www.npr.org/2026/10/24/nx-s1-5914004/susanna-clarke-discusses-her-book-the-bishop-of-durham-attempts-to-surrender-the-city>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-30-233446)
+
+---
+
 ## 2026-12-30-113318
 
 ```
