@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-30-023654
+
+```
+in doubt, before you make a move, please your
+achievements by name. You can sign in or
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-30-023654/erasure.png)
+
+couplet, from <https://www.bbc.co.uk/programmes/articles/1g84m0sXpnNCv84GpN2PLZG/the-game-30th-anniversary-edition>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-30-023654)
+
+---
+
 ## 2026-12-29-220230
 
 ```
