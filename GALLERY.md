@@ -4,6 +4,22 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2026-12-31-085612
+
+```
+Stuart
+Russell explores
+the future of AI
+contemporary art or what
+freedom
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2026-12-31-085612/erasure.png)
+
+cinquain, from <https://www.bbc.co.uk/programmes/b00729d9>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2026-12-31-085612)
+
+---
+
 ## 2026-12-30-233446
 
 ```
