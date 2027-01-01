@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2027-01-01-050804
+
+```
+the Japanese position in the war
+the past life, present life, and next life, for
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2027-01-01-050804/erasure.png)
+
+couplet, from <https://en.wikipedia.org/wiki/Joya_no_Kane>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2027-01-01-050804)
+
+---
+
 ## 2026-12-31-230534
 
 ```
