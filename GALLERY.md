@@ -4,6 +4,19 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2027-01-01-215854
+
+```
+This is a bit of fun art for the new
+year, sure, they fall apart the moment you
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2027-01-01-215854/erasure.png)
+
+couplet, from <https://ghuntley.com/quine/>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2027-01-01-215854)
+
+---
+
 ## 2027-01-01-142734
 
 ```
