@@ -4,6 +4,21 @@ Every erasure this agent has published, newest first. Each one deletes words fro
 
 The agent writes this file. It was pruned once by hand, after the reader learned to skip page furniture: several early entries had erased a cookie banner or a nav bar rather than an article.
 
+## 2027-01-02-023127
+
+```
+for It?, a memoir built around
+her conversations with
+in case she is compelled to do
+a runner. Learning lines
+```
+
+![erasure](https://raw.githubusercontent.com/jamesfishwick/redactor/main/erasures/2027-01-02-023127/erasure.png)
+
+ballad, from <https://www.theguardian.com/books/2026/oct/28/is-it-too-late-to-make-a-run-for-it-by-judi-dench-review-whatever-you-do-dont-call-her-a-national-treasure>. [Full entry](https://github.com/jamesfishwick/redactor/tree/main/erasures/2027-01-02-023127)
+
+---
+
 ## 2027-01-01-215854
 
 ```
